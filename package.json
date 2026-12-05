@@ -1,0 +1,41 @@
+{
+  "name": "freeai-manager",
+  "version": "0.1.0",
+  "description": "FreeAI Manager - 免费 AI 网页聊天聚合工作台",
+  "main": "src/main.js",
+  "author": "FreeAImanager",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0"
+  },
+  "build": {
+    "appId": "com.freeai.manager",
+    "productName": "FreeAI Manager",
+    "files": [
+      "src/**/*",
+      "renderer/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "FreeAI Manager"
+    }
+  }
+}
