@@ -78,8 +78,7 @@ build/            应用图标（icon-source.png 源图、icon-256/512.png、ico
 - 任务栏归类：`app.setAppUserModelId('com.freeai.manager')`
 - 快捷方式：根目录 `FreeAI Manager.lnk` 使用 `build/icon.ico`（7 个尺寸，16–256px）
 
-重新生成尺寸或 ICO 时跑 `make-icon.js`（用 `nativeImage` 缩放 + 手写 ICO 容器）：先把源图放到 `build/icon-source.png`，再执行
-`& "$env:LOCALAPPDATA\FreeAI-Manager\runtime\electron.exe" make-icon.js`。
+重新生成尺寸或 ICO 时，把源图放到 `build/icon-source.png`，用 Electron 的 `nativeImage` 缩放导出各个尺寸，再按 ICO 容器格式打包即可。
 
 ## 云平台额度（新用户免费 tokens）
 
