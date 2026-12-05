@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+Thumbs.db
+
+# 本地运行时 / 快捷方式 / 临时文件
+FreeAI Manager.lnk
+*.bak
+*.bak-*
+
+# 打包产物
+release/
+out/
