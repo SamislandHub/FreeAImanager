@@ -5,6 +5,20 @@
   "main": "src/main.js",
   "author": "FreeAImanager",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SamislandHub/FreeAImanager.git"
+  },
+  "homepage": "https://github.com/SamislandHub/FreeAImanager#readme",
+  "keywords": [
+    "electron",
+    "ai",
+    "chatgpt",
+    "claude",
+    "aggregator",
+    "clash",
+    "mihomo"
+  ],
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win --x64"
