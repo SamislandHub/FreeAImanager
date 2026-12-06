@@ -16,7 +16,7 @@
 
 ```bash
 npm install
-npm start
+npm start      # 或 npm run dev，两者等价
 ```
 
 > 本机说明：F 盘新建的可执行文件无法运行（系统层面限制，`notepad.exe` 复制到 F 盘同样启动失败），所以 `启动.cmd` 里通过 `ELECTRON_OVERRIDE_DIST_PATH` 指向 C 盘的运行时
@@ -64,7 +64,11 @@ npm start
 ```
 src/main.js       主进程：窗口、WebContentsView 管理、会话隔离、IPC
 src/services.js   默认站点目录
+src/providers.js  内置 API 供应商目录
 src/feeds.js      新闻 RSS 抓取与解析
+src/websearch.js  搜索引擎 AI 摘要抓取（隐藏窗口读页面卡片）
+src/kernel.js     内置代理内核（mihomo）的下载与进程管理
+src/backup.js     登录数据打包导出 / 导入
 src/preload.js    渲染进程安全桥
 renderer/         侧边栏与工具栏界面（原生 HTML/CSS/JS，无框架）
 build/            应用图标（icon-source.png 源图、icon-256/512.png、icon.ico）
@@ -140,6 +144,23 @@ build/            应用图标（icon-source.png 源图、icon-256/512.png、ico
 - 内核崩溃会自动重启（最多 3 次），日志在 `%APPDATA%\freeai-manager\kernel\kernel.log`
 - 内核文件位置：`%LOCALAPPDATA%\FreeAI-Manager\core\mihomo.exe`（**不能放 F 盘**，F 盘执行新写入的 exe 会 STATUS_BREAKPOINT）
 - 内核是 GPL-3.0 的第三方程序，本仓库不分发它；需要时从上游 releases 自行下载解压到上面那个路径
+
+## 搜索引擎 AI 摘要（百度 / 必应 / Google）
+
+「本地 API 对话」的供应商下拉里多了三个来源：`百度 AI 摘要`、`必应 AI 回答`、`Google AI 概览`。选它们之后，应用不走任何接口，而是在隐藏窗口里加载对应的搜索结果页，把页面上那块 AI 回答的正文读回来，按一问一答显示，末尾附上来源链接。
+
+- 百度：`baidu.com/s?wd=问题`，读 `div[tpl="new_baikan_index"]`
+- 必应：`cn.bing.com/search?q=问题&form=QBRE`，读 `li.b_ans`。**`form=QBRE` 不能省** —— 只带 `q` 时必应返回的是空壳页（结果区整片空白）
+- Google：`google.com/search?q=问题&hl=zh-CN&gl=us`，读 `div.hdzaWe`（AI 概览）。**必须走代理**：这个引擎会自动切换隐藏窗口所在分区的代理，优先用全局默认代理，没设就用代理列表第一个（通常是内置内核）；一个代理都没配时直接报错提示去配
+- 只读不写：不填它们的输入框、不点按钮，抓不到就报「这次没给出 AI 摘要」，不会重试到你被风控
+- 判断写完：AI 摘要是边生成边渲染的，文本连续 2 秒不变且至少等了 6 秒才算完（必应中途会停一两秒，阈值低了只会拿到开头一段）
+- 清理规则：去掉零宽字符、`以上内容均由AI生成`/`AI生成，仅供参考`/`展开剩余46%内容`/`AI总结7篇结果生成`/`展开全文` 这类标签、卡片里的追问推荐与页脚、`百度百科 +2` 这类引用尾巴，以及重复的问题行
+- 排版还原：搜索页正文是纯文本，制表符分隔的连续行还原成 Markdown 表格，短标题行加 `###`；渲染层 `mdToHtml` 已支持表格、`<hr>`、标题与列表
+- 标题判定：14 字以内、不含句读标点（末尾问号除外）的独立行才算小标题，避免把列表项也当成标题
+- Google 额外处理：来源卡片藏在 `aria-hidden` 抽屉里（按「全部显示／已分享」文案整块摘掉），答案里嵌的视频卡片按缩略图定位整块摘掉，`[突显文字开始]`/`[突显文字结束]` 读屏标记删掉
+- 链接处理：必应卡片里的链接是引用站点名（搜狐/腾讯网），整段删掉；百度和 Google 的链接多在句子里（如「可以看看知乎专栏」「如 JSON」），保留文字和链接
+- 模型框会锁成「由搜索结果页决定」（Google 显示「走代理」）
+- 摘要长短由搜索引擎自己决定：有些问题它只给一段带省略号的短答，这不是抓漏了
 
 ## 已知限制
 

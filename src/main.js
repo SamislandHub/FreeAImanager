@@ -8,6 +8,7 @@ const DEFAULT_PROVIDERS = require('./providers');
 const { DEFAULT_FEEDS, fetchFeed } = require('./feeds');
 const { encodeBackup, decodeBackup } = require('./backup');
 const kernel = require('./kernel');
+const websearch = require('./websearch');
 
 const LOGIN_HINTS = DEFAULT_SERVICES.loginCookieHints || {};
 
@@ -1389,6 +1390,75 @@ ipcMain.on('chat:send', async (e, payload) => {
 ipcMain.on('chat:stop', (_e, reqId) => {
   const c = chatAborts.get(reqId);
   if (c) c.abort();
+  const s = searchAborts.get(reqId);
+  if (s) s.aborted = true;
+});
+
+// ---------------- 搜索引擎 AI 摘要（读搜索结果页上的卡片，不走接口） ----------------
+let searchWin = null;
+function searchWindow() {
+  if (searchWin && !searchWin.isDestroyed()) return searchWin;
+  searchWin = new BrowserWindow({
+    show: false,
+    width: 1200,
+    height: 900,
+    webPreferences: {
+      partition: 'persist:search',
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  return searchWin;
+}
+
+/** 每个引擎各自的出站方式：Google 必须过代理，百度和必应直连 */
+async function applySearchProxy(engine) {
+  const cfg = websearch.ENGINES[engine] || {};
+  const sess = session.fromPartition('persist:search');
+  if (!cfg.proxy) {
+    await sess.setProxy({ mode: 'direct' }).catch(() => {});
+    return;
+  }
+  // 优先跟随全局默认代理，没设就用列表里第一个（通常是内置内核）
+  const id = resolveProxyId({ proxy: 'default' }) || ((config.proxies || [])[0] || {}).id || '';
+  const p = proxyById(id);
+  if (!p || !p.host) throw new Error(`${cfg.name} 需要代理才能访问，但还没有可用的代理节点，先去「代理」里配一个`);
+  const scheme = p.scheme === 'socks5' ? 'socks5' : 'http';
+  await sess.setProxy({
+    mode: 'fixed_servers',
+    proxyRules: `${scheme}://${p.host}:${Number(p.port) || 80}`,
+    proxyBypassRules: '<-loopback>',
+  });
+}
+
+const searchAborts = new Map();
+
+ipcMain.on('search:web', async (e, payload) => {
+  const { reqId, query, engine } = payload || {};
+  const sender = e.sender;
+  const send = (data) => {
+    if (sender.isDestroyed()) return;
+    sender.send('chat:event', { reqId, ...data });
+  };
+  const flag = { aborted: false };
+  searchAborts.set(reqId, flag);
+  try {
+    await applySearchProxy(engine);
+    const res = await websearch.run(searchWindow().webContents, {
+      engine,
+      query,
+      onStatus: (message) => send({ type: 'status', message }),
+      shouldStop: () => flag.aborted,
+    });
+    send({ type: 'replace', text: `${res.text}\n\n---\n\n来源：[${res.engineName}搜索结果](${res.url})` });
+    send({ type: 'done' });
+  } catch (err) {
+    if (err && err.aborted) send({ type: 'done', aborted: true });
+    else send({ type: 'error', message: (err && err.message) || String(err) });
+  } finally {
+    searchAborts.delete(reqId);
+  }
 });
 
 ipcMain.on('debug:log', (_e, msg) => L('[ui] ' + msg));

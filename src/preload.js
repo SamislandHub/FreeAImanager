@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('fai', {
   setProviderKey: (id, key) => ipcRenderer.invoke('provider:key', { id, key }),
   chatSend: (payload) => ipcRenderer.send('chat:send', payload),
   chatStop: (reqId) => ipcRenderer.send('chat:stop', reqId),
+  searchBaidu: (payload) => ipcRenderer.send('search:web', payload),
+  searchWeb: (payload) => ipcRenderer.send('search:web', payload),
   loginProbeAll: () => ipcRenderer.invoke('login:probeAll'),
   loginProbe: (id) => ipcRenderer.invoke('login:probe', id),
   loginMark: (id, status) => ipcRenderer.invoke('login:mark', { id, status }),

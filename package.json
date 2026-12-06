@@ -21,6 +21,7 @@
   ],
   "scripts": {
     "start": "electron .",
+    "dev": "\"%LOCALAPPDATA%\\FreeAI-Manager\\runtime\\electron.exe\" .",
     "dist": "electron-builder --win --x64"
   },
   "devDependencies": {

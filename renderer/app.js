@@ -1204,7 +1204,12 @@ function bindChat() {
     chat.providerId = e.target.value;
     localStorage.setItem('fai.chat.provider', chat.providerId);
     const p = currentProvider();
-    if (p) $('#chatModel').value = p.model;
+    if (p) {
+      const model = $('#chatModel');
+      model.value = p.search ? '' : p.model;
+      model.disabled = !!p.search;
+      model.placeholder = p.search ? (p.proxyNote ? '由搜索结果页决定 · 走代理' : '由搜索结果页决定') : '模型 ID';
+    }
     updateTopbar();
   });
 
@@ -1246,20 +1251,33 @@ function bindChat() {
 }
 
 function currentProvider() {
-  const list = state.providers || [];
+  const list = chatProviders();
   return list.find((p) => p.id === chat.providerId) || list[0] || null;
+}
+
+// 除了配置里的 API 供应商，再挂三个「搜索引擎 AI 摘要」：不是接口，是去读搜索结果页
+function chatProviders() {
+  return (state.providers || []).concat([
+    { id: 'search:baidu', name: '百度 AI 摘要', model: '—', hasKey: true, search: 'baidu' },
+    { id: 'search:bing', name: '必应 AI 回答', model: '—', hasKey: true, search: 'bing' },
+    { id: 'search:google', name: 'Google AI 概览', model: '—', hasKey: true, search: 'google', proxyNote: true },
+  ]);
 }
 
 function renderProviderSelect() {
   const sel = $('#chatProvider');
-  sel.innerHTML = state.providers
+  sel.innerHTML = chatProviders()
     .map((p) => `<option value="${p.id}">${escapeHtml(p.name)}${p.hasKey ? '' : ' · 未配置 Key'}</option>`)
     .join('');
+
   const p = currentProvider();
   if (p) {
-    chat.providerId = p.id;
-    sel.value = p.id;
-    $('#chatModel').value = p.model;
+    chat.providerId = chat.providerId && sel.querySelector(`option[value="${chat.providerId}"]`) ? chat.providerId : p.id;
+    sel.value = chat.providerId;
+    const model = $('#chatModel');
+    model.value = p.search ? '' : p.model;
+    model.disabled = !!p.search;
+    model.placeholder = p.search ? (p.proxyNote ? '由搜索结果页决定 · 走代理' : '由搜索结果页决定') : '模型 ID';
   }
 }
 
@@ -1388,6 +1406,11 @@ function sendChat() {
   chat.reqId = 'r' + Date.now() + Math.random().toString(36).slice(2, 6);
   setSendState(true);
 
+  if (provider.search) {
+    api.searchWeb({ reqId: chat.reqId, query: text, engine: provider.search });
+    return;
+  }
+
   api.chatSend({
     reqId: chat.reqId,
     providerId: provider.id,
@@ -1405,6 +1428,21 @@ function handleChatEvent(d) {
       chat.holder.querySelector('.md').innerHTML = mdToHtml(chat.acc) + '<span class="cursor"></span>';
       scrollChatBottom();
     }
+    return;
+  }
+
+  if (d.type === 'replace') {
+    chat.acc = d.text;
+    if (chat.holder) {
+      chat.holder.querySelector('.md').innerHTML = mdToHtml(chat.acc) + '<span class="cursor"></span>';
+      scrollChatBottom();
+    }
+    return;
+  }
+
+  if (d.type === 'status') {
+    $('#chatState').textContent = d.message;
+    $('#chatState').classList.remove('err');
     return;
   }
 
@@ -1456,10 +1494,41 @@ function mdToHtml(src) {
     out.push(`<${tag}>${list.items.join('')}</${tag}>`);
     list = null;
   };
-  for (const raw of lines) {
+  for (let idx = 0; idx < lines.length; idx++) {
+    const raw = lines[idx];
     const line = raw.trim();
     if (!line) {
       flush();
+      continue;
+    }
+    // 表格：| a | b | 后面跟 | --- | --- |
+    if (/^\|.*\|$/.test(line)) {
+      const rows = [];
+      let j = idx;
+      while (j < lines.length && /^\|.*\|$/.test(lines[j].trim())) {
+        rows.push(lines[j].trim());
+        j++;
+      }
+      const cells = (r) =>
+        r
+          .replace(/^\||\|$/g, '')
+          .split('|')
+          .map((c) => c.trim());
+      const isSep = (r) => cells(r).every((c) => /^:?-{2,}:?$/.test(c));
+      if (rows.length >= 2 && isSep(rows[1])) {
+        flush();
+        const head = cells(rows[0]);
+        const bodyRows = rows.slice(2).filter((r) => !isSep(r)).map(cells);
+        const th = head.map((c) => `<th>${c}</th>`).join('');
+        const tb = bodyRows.map((r) => `<tr>${head.map((_h, i) => `<td>${r[i] || ''}</td>`).join('')}</tr>`).join('');
+        out.push(`<div class="md-table"><table><thead><tr>${th}</tr></thead><tbody>${tb}</tbody></table></div>`);
+        idx = j - 1;
+        continue;
+      }
+    }
+    if (/^-{3,}$|^\*{3,}$/.test(line)) {
+      flush();
+      out.push('<hr>');
       continue;
     }
     let m = line.match(/^\d+\.\s+(.*)$/);

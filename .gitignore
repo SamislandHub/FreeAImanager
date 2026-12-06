@@ -8,6 +8,8 @@ Thumbs.db
 FreeAI Manager.lnk
 *.bak
 *.bak-*
+dev-out.txt
+dev-err.txt
 
 # 打包产物
 release/
