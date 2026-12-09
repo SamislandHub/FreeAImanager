@@ -3,6 +3,8 @@ import { IconSend, IconStop, IconCaret } from './icons.jsx';
 import { api, availableProviders, providerGroups, CHAT_ID, LOGIN_LABEL } from '../lib/api.js';
 import { mdToHtml, escapeHtml } from '../lib/md.js';
 import { toast } from '../lib/toast.js';
+import { filesToDataUrls, toApiMessage } from '../lib/image.js';
+import { IconPlus } from './icons.jsx';
 
 // 流式渲染器（streamdown）单独打包，首屏不加载，第一条 AI 回复时才拉取
 const Markdown = lazy(() => import('./Markdown.jsx'));
@@ -17,13 +19,36 @@ function MdFallback({ text }) {
 
 const MSG_KEY = 'fai.chat.messages';
 const PROV_KEY = 'fai.chat.provider';
+const MAX_IMAGES = 4;
+
+function persistMessages(list) {
+  const cap = list.slice(-80);
+  try {
+    localStorage.setItem(MSG_KEY, JSON.stringify(cap));
+    return;
+  } catch {}
+  // 图片撑爆额度：只保留最后一条消息的图片，其余剥掉再存
+  const slim = cap.map((m, i) => (m.images && i < cap.length - 1 ? { ...m, images: [] } : m));
+  try {
+    localStorage.setItem(MSG_KEY, JSON.stringify(slim));
+  } catch {}
+}
 
 const Message = memo(function Message({ m, providerName }) {
   if (m.role === 'user') {
     return (
       <div className="msg user">
         <div className="body">
-          <div className="md" dangerouslySetInnerHTML={{ __html: escapeHtml(m.content).replace(/\n/g, '<br>') }} />
+          {Array.isArray(m.images) && m.images.length > 0 && (
+            <div className={'msg-imgs n' + Math.min(3, m.images.length)}>
+              {m.images.map((src, i) => (
+                <img key={i} src={src} alt="" />
+              ))}
+            </div>
+          )}
+          {m.content ? (
+            <div className="md" dangerouslySetInnerHTML={{ __html: escapeHtml(m.content).replace(/\n/g, '<br>') }} />
+          ) : null}
         </div>
       </div>
     );
@@ -55,10 +80,13 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
   const [err, setErr] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [imgs, setImgs] = useState([]);
+  const [imgBusy, setImgBusy] = useState(false);
 
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
   const pickerRef = useRef(null);
+  const fileRef = useRef(null);
   const reqRef = useRef(null);
   const accRef = useRef('');
 
@@ -120,9 +148,7 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
     if (text) {
       setMessages((prev) => {
         const next = [...prev, { role: 'assistant', content: text }];
-        try {
-          localStorage.setItem(MSG_KEY, JSON.stringify(next.slice(-80)));
-        } catch {}
+        persistMessages(next);
         return next;
       });
     }
@@ -132,26 +158,45 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
     reqRef.current = null;
   };
 
+  const addFiles = async (files) => {
+    const picked = Array.from(files || []).filter((f) => /^image\//.test(f.type));
+    if (!picked.length) return;
+    const room = MAX_IMAGES - imgs.length;
+    if (room <= 0) return toast(`最多 ${MAX_IMAGES} 张图片`);
+    setImgBusy(true);
+    const urls = await filesToDataUrls(picked.slice(0, room));
+    setImgBusy(false);
+    if (!urls.length) return toast('图片读取失败');
+    setImgs((prev) => [...prev, ...urls].slice(0, MAX_IMAGES));
+    if (picked.length > room) toast(`最多 ${MAX_IMAGES} 张图片，多的已忽略`);
+  };
+
   const send = () => {
     if (streaming) return;
     const text = (inputRef.current?.value || '').trim();
-    if (!text) return;
+    const shots = imgs;
+    if (!text && !shots.length) return;
     const provider = current;
     if (!provider) return toast('还没有可用的供应商');
     if (!provider.hasKey) {
       toast('先配置 API Key');
       return onOpenKeys();
     }
+    if (shots.length && provider.search) {
+      toast('搜索来源不支持图片，请切到对话模型');
+      return;
+    }
 
     const input = inputRef.current;
     input.value = '';
     input.style.height = 'auto';
+    setImgs([]);
 
-    const next = [...messages, { role: 'user', content: text }];
+    const payload = { role: 'user', content: text };
+    if (shots.length) payload.images = shots;
+    const next = [...messages, payload];
     setMessages(next);
-    try {
-      localStorage.setItem(MSG_KEY, JSON.stringify(next.slice(-80)));
-    } catch {}
+    persistMessages(next);
 
     accRef.current = '';
     setAcc('');
@@ -169,7 +214,7 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
       reqId,
       providerId: provider.id,
       model: (model || '').trim() || provider.model,
-      messages: next.map((m) => ({ role: m.role, content: m.content })),
+      messages: next.map(toApiMessage),
     });
   };
 
@@ -343,27 +388,76 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
       </div>
 
       <div className="composer">
-        <div className="composer-box">
-          <textarea
-            ref={inputRef}
-            rows={1}
-            placeholder="给模型发消息 · Enter 发送，Shift+Enter 换行"
-            spellCheck={false}
-            onInput={(e) => {
-              const el = e.currentTarget;
-              el.style.height = 'auto';
-              el.style.height = Math.min(200, el.scrollHeight) + 'px';
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-                e.preventDefault();
-                send();
+        <div
+          className="composer-box"
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer?.files?.length) return;
+            e.preventDefault();
+            addFiles(e.dataTransfer.files);
+          }}
+        >
+          {imgs.length > 0 && (
+            <div className="composer-thumbs">
+              {imgs.map((src, i) => (
+                <div className="thumb" key={i}>
+                  <img src={src} alt="" />
+                  <button className="thumb-x" title="移除" onClick={() => setImgs((p) => p.filter((_, k) => k !== i))}>
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="composer-row">
+            <button className="attach-btn" title="添加图片（也可以直接粘贴或拖进来）" onClick={() => fileRef.current?.click()} disabled={imgBusy}>
+              <IconPlus />
+            </button>
+            <textarea
+              ref={inputRef}
+              rows={1}
+              placeholder={
+                imgs.length
+                  ? `已选 ${imgs.length} 张图 · 说说想让我看什么`
+                  : '给模型发消息 · Enter 发送，Shift+Enter 换行 · 可粘贴图片'
               }
+              spellCheck={false}
+              onPaste={(e) => {
+                const files = Array.from(e.clipboardData?.files || []).filter((f) => /^image\//.test(f.type));
+                if (files.length) {
+                  e.preventDefault();
+                  addFiles(files);
+                }
+              }}
+              onInput={(e) => {
+                const el = e.currentTarget;
+                el.style.height = 'auto';
+                el.style.height = Math.min(200, el.scrollHeight) + 'px';
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+            />
+            <button className={'send-btn' + (streaming ? ' stop' : '')} title={streaming ? '停止' : '发送'} aria-label={streaming ? '停止' : '发送'} onClick={() => (streaming ? stop() : send())}>
+              {streaming ? <IconStop /> : <IconSend />}
+            </button>
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              addFiles(e.target.files);
+              e.target.value = '';
             }}
           />
-          <button className={'send-btn' + (streaming ? ' stop' : '')} title={streaming ? '停止' : '发送'} aria-label={streaming ? '停止' : '发送'} onClick={() => (streaming ? stop() : send())}>
-            {streaming ? <IconStop /> : <IconSend />}
-          </button>
         </div>
       </div>
     </div>

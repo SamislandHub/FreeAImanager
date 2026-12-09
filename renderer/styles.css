@@ -875,6 +875,42 @@ kbd {
 .send-btn.stop { background: rgba(242, 85, 90, 0.18); color: #ff9a9d; border: 1px solid rgba(242, 85, 90, 0.35); }
 .send-btn[disabled] { opacity: 0.4; pointer-events: none; box-shadow: none; }
 
+/* ---------------- 提问支持图片 ---------------- */
+.composer-box { flex-direction: column; align-items: stretch; }
+.composer-row { position: relative; display: flex; }
+.composer textarea { padding-left: 48px; }
+.attach-btn {
+  position: absolute; left: 8px; bottom: 8px; width: 30px; height: 30px; padding: 0;
+  display: grid; place-items: center;
+  border-radius: 9px; border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.045); color: var(--muted);
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.attach-btn:hover { color: var(--txt); background: rgba(255, 255, 255, 0.09); border-color: var(--line-strong); }
+.attach-btn[disabled] { opacity: 0.45; pointer-events: none; }
+.composer-thumbs { display: flex; gap: 8px; padding: 0 0 8px 2px; flex-wrap: wrap; }
+.composer-thumbs .thumb {
+  position: relative; width: 56px; height: 56px; border-radius: 9px; overflow: hidden;
+  border: 1px solid var(--line-strong); background: #0f131b;
+}
+.composer-thumbs img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-x {
+  position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: rgba(0, 0, 0, 0.62); color: #fff; font-size: 12px; line-height: 1;
+}
+.thumb-x:hover { background: rgba(242, 85, 90, 0.9); }
+
+.msg-imgs { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.msg-imgs img {
+  max-width: 200px; max-height: 150px; border-radius: 8px;
+  border: 1px solid var(--line); display: block; object-fit: cover;
+}
+.msg.user .msg-imgs { justify-content: flex-end; }
+
+html[data-theme="light"] .attach-btn { background: rgba(15, 23, 42, 0.04); }
+html[data-theme="light"] .composer-thumbs .thumb { background: #eef2f8; }
+
 .item.special { margin-bottom: 4px; }
 .item.special .badge { background: linear-gradient(135deg, #5b8cff, #8b5cf6); }
 
