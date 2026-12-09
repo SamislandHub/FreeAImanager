@@ -1,0 +1,105 @@
+/* 只引入 Tailwind 的 utilities + theme，不引 preflight（preflight 会重置手写样式）。
+   Streamdown 组件内部用的是 Tailwind 工具类，缺了它们间距和代码块换行都会失效。 */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* 扫描 streamdown 产物里的类名，只生成用得到的工具类 */
+@source "../../node_modules/streamdown/dist";
+
+/* ---------- Streamdown 和现有 .md 样式的对齐 ----------
+   它自带的外框（border + rounded + 内边距）会和 styles.css 里的表格/代码块样式叠成双框，
+   这里把外壳拆掉，视觉全部交回 .md 那一套。以下规则不放进 @layer，优先级高于工具类。 */
+
+.md-stream div:has(> table),
+.md-stream div:has(> pre) {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+  overflow: visible;
+}
+
+/* 表格 / 代码块外面那层带边框的卡片（my-4 / rounded-xl / border）也拆掉 */
+.md-stream > div.my-4 {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+  gap: 0;
+  margin: 12px 0;
+}
+
+/* 表格内层的滚动容器 */
+.md-stream .border-collapse {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+  overflow: visible;
+}
+
+/* 代码块内层的滚动容器 + 顶部语言标签行 */
+.md-stream [class*="language-"] {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 0;
+  overflow: visible;
+}
+
+/* 代码块顶部那行「语言 + 下载/复制」按钮，去掉 */
+.md-stream .h-8 {
+  display: none;
+}
+
+.md-stream ul,
+.md-stream ol {
+  list-style-position: outside;
+  padding-left: 22px;
+}
+
+.md-stream li {
+  padding: 0;
+  margin: 3px 0;
+}
+
+.md-stream pre {
+  margin: 0 0 12px !important;
+  padding: 12px 14px !important;
+  white-space: pre !important;
+  overflow-x: auto !important;
+  background: #0a0d13 !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 10px !important;
+}
+
+html[data-theme="light"] .md-stream pre {
+  background: #f4f6fa !important;
+  border-color: #dfe5f0 !important;
+}
+
+html[data-theme="light"] .md-stream h1,
+html[data-theme="light"] .md-stream h2,
+html[data-theme="light"] .md-stream h3 {
+  color: #0f172a;
+}
+
+.md-stream h1,
+.md-stream h2,
+.md-stream h3 {
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+.md-stream pre code {
+  display: block;
+  white-space: pre;
+}
+
+.md-stream code {
+  word-break: break-word;
+}
