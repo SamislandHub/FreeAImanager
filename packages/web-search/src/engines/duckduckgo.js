@@ -1,6 +1,6 @@
 'use strict';
 
-const { text, splitBlocks, clip, decodeEntities, cleanSnippet } = require('../html');
+const { text, splitBlocks, clip, decodeEntities, cleanSnippet, cleanTitle } = require('../html');
 
 /**
  * DuckDuckGo 免 JS 的 HTML 版结果页。
@@ -43,7 +43,7 @@ module.exports = {
       const a = /<a[^>]+class="[^"]*result__a[^"]*"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block);
       if (!a) continue;
       const url = unwrap(a[1]);
-      const title = text(a[2]);
+      const title = cleanTitle(text(a[2]));
       if (!title || !/^https?:\/\//i.test(url)) continue;
 
       let snippet = '';

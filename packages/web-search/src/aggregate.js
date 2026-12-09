@@ -97,6 +97,9 @@ async function runEngine(engine, query, opts) {
       return await runOnce(engine, query, opts);
     } catch (err) {
       lastErr = err;
+      // 被风控/验证拦截时重试只会更糟，直接抛出，让宿主去换抓取方式
+      const msg = (err && err.message) || '';
+      if (/拦截|captcha|验证/i.test(msg)) break;
       if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 300));
     }
   }
@@ -111,6 +114,7 @@ async function runOnce(engine, query, opts) {
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(new Error('timeout')), timeout);
+  const t0 = Date.now();
   try {
     const res = await fetchImpl(req.url, {
       headers: req.headers || {},
@@ -120,7 +124,7 @@ async function runOnce(engine, query, opts) {
     const html = typeof res === 'string' ? res : res && res.html;
     if (!html) throw new Error('没有拿到页面内容');
     const items = engine.parse(html, { query, finalUrl: (res && res.finalUrl) || req.url }) || [];
-    return { engine: engine.id, weight: engine.weight == null ? 1 : engine.weight, items };
+    return { engine: engine.id, weight: engine.weight == null ? 1 : engine.weight, items, ms: Date.now() - t0 };
   } finally {
     clearTimeout(timer);
   }

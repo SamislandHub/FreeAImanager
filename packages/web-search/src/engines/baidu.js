@@ -1,6 +1,6 @@
 'use strict';
 
-const { text, splitBlocks, clip, cleanSnippet } = require('../html');
+const { text, splitBlocks, clip, cleanSnippet, cleanTitle } = require('../html');
 
 /**
  * 百度 PC 结果页。
@@ -21,14 +21,19 @@ module.exports = {
   },
 
   parse(html) {
-    if (!html || /百度安全验证|请完成安全验证/.test(html)) return [];
+    if (!html) return [];
+    // 百度风控：302 跳到 seccaptcha 的验证页（bioc-static / wappass）。
+    // 这种情况必须让调用方知道是"被拦"而不是"没结果"。
+    if (/seccaptcha|bioc-static|wappass\.baidu|ds_svcp|百度安全验证|请完成安全验证/i.test(html) && html.length < 40000) {
+      throw new Error('被百度安全验证拦截（该 IP 请求过频，等几分钟或改用隐藏窗口抓取）');
+    }
     const blocks = splitBlocks(html, /<div[^>]+class="[^"]*\bresult\b[^"]*\bc-container\b/gi);
     const out = [];
     for (const block of blocks) {
       const a = /<h3[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block);
       if (!a) continue;
       const href = a[1].replace(/&amp;/g, '&');
-      const title = text(a[2]);
+      const title = cleanTitle(text(a[2]));
       if (!title || !/^https?:\/\//i.test(href)) continue;
 
       let snippet = '';

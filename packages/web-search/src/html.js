@@ -52,6 +52,9 @@ function text(html) {
     String(html)
       .replace(/<script[\s\S]*?<\/script>/gi, ' ')
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      // 搜索引擎喜欢用 <em> 标关键词。这些行内标签直接删掉，
+      // 换成空格会在中文标题里留下「量子计算 的2026」这种多余空隙。
+      .replace(/<\/?(?:em|b|strong|i|span|mark|font|u|small|sup|sub|abbr|label|time|cite)[^>]*>/gi, '')
       .replace(/<[^>]+>/g, ' ')
   )
     .replace(/\s+/g, ' ')
@@ -106,13 +109,29 @@ function clip(str, max) {
 function cleanSnippet(str, max = 220) {
   let s = String(str || '');
   // 百度推广位常混进结果块：摘要变成广告文案，留着反而污染上下文
-  if (/立即访问|立即下载|免费下载|完整PDF|热门专题报告|点击获取|一键查询|专业行业报告/.test(s)) return '';
+  if (/立即访问|立即下载|免费下载|完整PDF|热门专题报告|点击获取|一键查询|专业行业报告|限时优惠|限时享|速抢|低至\d+折|立即体验/.test(s)) return '';
+  // 内嵌 JSON 碎片（百度百科这类页面满屏 "link":"..."）
+  if (/"link"\s*:|"hashLink"\s*:|baidu\.com\/link\?url=/i.test(s)) return '';
   const cut = s.search(/["'`]\s*[}\],:]|[{}\[\]]\s*["'`]|\\u[0-9a-f]{4}|function\s*\(|var\s+\w+\s*=/i);
-  if (cut > 0) s = s.slice(0, cut);
+  if (cut >= 0) s = s.slice(0, cut);
   s = s.replace(/[|｜]\s*$/g, '').replace(/\s+/g, ' ').trim();
+  // 必应摘要尾巴上的 UI 文案，对模型毫无信息量
+  s = s
+    .replace(/^\[?\s*(?:点击查看全文|展开全文|查看全文)\s*\]?\s*/i, '')
+    .replace(/^查看此网页的中文翻译[，,]?\s*请点击\s*翻译此页[。.]?\s*/i, '')
+    .replace(/\s*(?:\.{2,}|…)?\s*(?:阅读更多|展开|Read more|See more|更多内容)\s*$/i, '')
+    .trim();
   // 纯符号 / 纯英文标点的碎片直接丢弃
   if (!/[0-9a-zA-Z\u4e00-\u9fa5]/.test(s)) return '';
   return clip(s, max);
 }
 
-module.exports = { decodeEntities, text, first, each, splitBlocks, clip, cleanSnippet };
+/** 标题清理：去掉搜索引擎截断留下的省略号 */
+function cleanTitle(str) {
+  return String(str || '')
+    .replace(/\s*(?:\.{3,}|…+)\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+module.exports = { decodeEntities, text, first, each, splitBlocks, clip, cleanSnippet, cleanTitle };

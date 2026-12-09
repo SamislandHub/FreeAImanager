@@ -67,23 +67,28 @@ function createSearcher(options = {}) {
       : enabled;
 
     const settled = await Promise.all(
-      picked.map((engine) =>
-        runEngine(engine, q, engineOpts)
+      picked.map((engine) => {
+        const t0 = Date.now();
+        return runEngine(engine, q, engineOpts)
           .then((r) => {
-            options.onEngine && options.onEngine({ engine: engine.id, ok: true, count: r.items.length });
-            return { ok: true, engine: engine.id, value: r };
+            const info = { id: engine.id, name: engine.name || engine.id, ok: true, count: r.items.length, ms: r.ms };
+            options.onEngine && options.onEngine(info);
+            return { ok: true, engine: engine.id, value: r, info };
           })
           .catch((err) => {
-            options.onEngine &&
-              options.onEngine({ engine: engine.id, ok: false, error: (err && err.message) || String(err) });
-            return { ok: false, engine: engine.id, error: (err && err.message) || String(err) };
-          })
-      )
+            const msg = (err && err.message) || String(err);
+            const info = { id: engine.id, name: engine.name || engine.id, ok: false, count: 0, ms: Date.now() - t0, error: msg };
+            options.onEngine && options.onEngine(info);
+            return { ok: false, engine: engine.id, error: msg, info };
+          });
+      })
     );
 
     const errors = {};
+    const stats = [];
     const lists = [];
     settled.forEach((s) => {
+      stats.push(s.info);
       if (s.ok) lists.push(s.value);
       else errors[s.engine] = s.error;
     });
@@ -123,7 +128,8 @@ function createSearcher(options = {}) {
       tookMs: Date.now() - t0,
       results,
       errors,
-      engines: lists.map((l) => ({ id: l.engine, count: l.items.length })),
+      stats,
+      engines: lists.map((l) => ({ id: l.engine, count: l.items.length, ms: l.ms })),
     };
   }
 

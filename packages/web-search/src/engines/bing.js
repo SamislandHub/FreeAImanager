@@ -1,6 +1,6 @@
 'use strict';
 
-const { text, splitBlocks, clip, cleanSnippet } = require('../html');
+const { text, splitBlocks, clip, cleanSnippet, cleanTitle } = require('../html');
 
 /**
  * 必应结果页（www.bing.com / cn.bing.com）。
@@ -27,7 +27,7 @@ module.exports = {
       const a = /<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block);
       if (!a) continue;
       const href = a[1].replace(/&amp;/g, '&');
-      const title = text(a[2]);
+      const title = cleanTitle(text(a[2]));
       if (!title || !/^https?:\/\//i.test(href)) continue;
 
       let snippet = '';

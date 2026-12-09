@@ -1,0 +1,214 @@
+'use strict';
+
+/**
+ * web-search-kit 的 HTTP 服务外壳。
+ * 零依赖（只用 node 内置 http），方便被 Electron 主进程 fork，或被别的前端直接调。
+ *
+ * 启动：
+ *   node server.js                 # 默认 http://127.0.0.1:7711
+ *   node server.js --port=8080
+ *   PORT=8080 node server.js
+ *
+ * 接口：
+ *   GET  /api/search?q=关键词&engines=baidu,bing&limit=8
+ *   POST /api/search   { "q": "关键词", "engines": ["baidu","bing"], "limit": 8 }
+ *   GET  /api/engines  列出可用引擎
+ *   GET  /health
+ *   GET  /             演示页面
+ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { createSearcher } = require('./index');
+const { createCurlFetch } = require('./src/fetcher-curl');
+
+const PORT = Number(
+  (process.argv.find((a) => a.startsWith('--port=')) || '').split('=')[1] || process.env.PORT || 7711
+);
+
+// 默认用系统 curl 抓：undici 的 TLS 指纹会被必应识别，直接回空 body。
+// 加 --fetch=node 可切回原生 fetch 对比。
+const useNodeFetch = process.argv.includes('--fetch=node');
+
+const searcher = createSearcher({
+  engines: ['baidu', 'bing'],
+  fetch: useNodeFetch ? undefined : createCurlFetch(),
+  timeout: 10000,
+  retry: 1,
+});
+
+/** 60 秒内的同一查询直接回缓存；全引擎失败时退回过期缓存，避免前端直接空屏 */
+const cache = new Map();
+const CACHE_TTL = 60 * 1000;
+const inflight = new Map();
+
+function cacheGet(key) {
+  const hit = cache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > CACHE_TTL) return null;
+  return { ...hit.value, cached: true };
+}
+
+function cacheGetStale(key) {
+  const hit = cache.get(key);
+  if (!hit || !hit.value.results.length) return null;
+  const age = Math.round((Date.now() - hit.at) / 1000);
+  return { ...hit.value, cached: true, stale: true, cacheAge: age };
+}
+
+function cacheSet(key, value) {
+  cache.set(key, { at: Date.now(), value });
+  if (cache.size > 200) cache.delete(cache.keys().next().value);
+  saveDisk();
+}
+
+/* ---------- 磁盘缓存 ----------
+ * 引擎被限流时（这类抓页面方案一定会遇到）至少要保证「重启后还有旧数据」，
+ * 否则界面直接空屏。缓存文件放在包内 .cache/ 下，可随时删。 */
+const CACHE_FILE = path.join(__dirname, '.cache', 'search-cache.json');
+
+function loadDisk() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
+    Object.entries(raw).forEach(([k, v]) => {
+      if (v && v.at && v.value && v.value.results && v.value.results.length) cache.set(k, v);
+    });
+  } catch {
+    /* 没缓存就空着 */
+  }
+}
+
+function saveDisk() {
+  try {
+    fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
+    const obj = {};
+    // 只留最近 100 条，别让文件无限长
+    [...cache.entries()]
+      .sort((a, b) => b[1].at - a[1].at)
+      .slice(0, 100)
+      .forEach(([k, v]) => (obj[k] = v));
+    fs.writeFileSync(CACHE_FILE, JSON.stringify(obj));
+  } catch {
+    /* 只读目录就算了 */
+  }
+}
+
+loadDisk();
+
+function send(res, status, body, type = 'application/json; charset=utf-8') {
+  const payload = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': type,
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Cache-Control': 'no-store',
+  });
+  res.end(payload);
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let data = '';
+    req.on('data', (c) => {
+      data += c;
+      if (data.length > 1e6) req.destroy();
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(data || '{}'));
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+async function handleSearch(params) {
+  const q = String(params.q || params.query || '').trim();
+  if (!q) return { status: 400, body: { ok: false, error: '缺少参数 q' } };
+
+  const engines = String(params.engines || 'baidu,bing')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const limit = Math.min(20, Math.max(1, Number(params.limit) || 8));
+
+  const key = `${q}|${engines.join(',')}|${limit}`;
+  const cached = cacheGet(key);
+  if (cached) return { status: 200, body: { ok: true, ...cached } };
+
+  // 同一查询并发进来只打一发，别把引擎打到封 IP
+  if (inflight.has(key)) {
+    try {
+      const out = await inflight.get(key);
+      return { status: 200, body: { ok: true, ...out } };
+    } catch (err) {
+      return { status: 500, body: { ok: false, error: (err && err.message) || String(err) } };
+    }
+  }
+
+  const job = searcher(q, { engines, limit });
+  inflight.set(key, job);
+  try {
+    const out = await job;
+    if (out.results.length) cacheSet(key, out);
+    if (out.results.length) return { status: 200, body: { ok: true, ...out } };
+
+    // 一条都没抓到：退回上次的旧结果，别让界面空着
+    const stale = cacheGetStale(key);
+    if (stale) return { status: 200, body: { ok: true, ...stale } };
+    return { status: 200, body: { ok: true, ...out } };
+  } catch (err) {
+    const stale = cacheGetStale(key);
+    if (stale) return { status: 200, body: { ok: true, ...stale } };
+    return { status: 500, body: { ok: false, error: (err && err.message) || String(err) } };
+  } finally {
+    inflight.delete(key);
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const p = url.pathname;
+
+  if (req.method === 'OPTIONS') return send(res, 204, '');
+
+  try {
+    if (p === '/health') {
+      return send(res, 200, { ok: true, uptime: Math.round(process.uptime()), engines: searcher.engines() });
+    }
+
+    if (p === '/api/engines') {
+      return send(res, 200, { ok: true, engines: searcher.engines() });
+    }
+
+    if (p === '/api/search') {
+      const params =
+        req.method === 'POST' ? await readBody(req) : Object.fromEntries(url.searchParams.entries());
+      const { status, body } = await handleSearch(params);
+      return send(res, status, body);
+    }
+
+    if (p === '/' || p === '/index.html' || p === '/demo') {
+      const file = path.join(__dirname, 'demo', 'index.html');
+      const html = fs.readFileSync(file);
+      return send(res, 200, html, 'text/html; charset=utf-8');
+    }
+
+    return send(res, 404, { ok: false, error: 'not found' });
+  } catch (err) {
+    return send(res, 500, { ok: false, error: (err && err.message) || String(err) });
+  }
+});
+
+if (require.main === module) {
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`web-search-kit 服务已启动: http://127.0.0.1:${PORT}`);
+    console.log(`  API     http://127.0.0.1:${PORT}/api/search?q=关键词`);
+    console.log(`  Demo    http://127.0.0.1:${PORT}/`);
+  });
+}
+
+module.exports = { server, searcher };
