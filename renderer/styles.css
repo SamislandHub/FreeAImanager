@@ -728,9 +728,13 @@ kbd {
 .cm-chip.proxy { color: #f0c674; background: rgba(240, 198, 116, 0.14); }
 
 .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 26px 0 8px; }
-.chat-inner { max-width: 780px; margin: 0 auto; padding: 0 24px; }
+.chat-inner { max-width: 780px; margin: 0 auto; padding: 0 24px; min-height: 100%; display: flex; flex-direction: column; }
 
-.chat-hero { text-align: center; padding: 84px 20px 40px; color: var(--muted); }
+.chat-hero {
+  flex: 1;
+  text-align: center; padding: 40px 20px; color: var(--muted);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+}
 .chat-hero .hero-mark {
   width: 48px; height: 48px; margin: 0 auto 18px;
   display: grid; place-items: center;
@@ -741,13 +745,13 @@ kbd {
 .chat-hero h2 { font-size: 20px; color: #dfe4ef; margin: 0 0 10px; font-weight: 600; letter-spacing: 0.2px; }
 .chat-hero p { font-size: 13px; line-height: 1.8; color: var(--muted-2); margin: 0 auto; max-width: 420px; }
 .chat-hero .hero-chip {
-  display: inline-block; margin-top: 4px; padding: 3px 10px;
+  display: block; width: fit-content; margin: 4px auto 0; padding: 3px 10px;
   font-size: 11.5px; font-family: "Consolas", monospace;
   color: var(--muted); border: 1px solid var(--line-strong);
   border-radius: 999px; background: rgba(255, 255, 255, 0.03);
 }
 .chat-hero .hero-btn {
-  margin-top: 24px; height: 38px; padding: 0 22px;
+  display: block; margin: 24px auto 0; height: 38px; padding: 0 22px;
   border-radius: 10px; font-size: 13px; font-weight: 600;
   color: #dbe3f5; background: rgba(255, 255, 255, 0.055);
   border: 1px solid var(--line-strong);
@@ -768,7 +772,9 @@ kbd {
 .msg.assistant .avatar { background: linear-gradient(135deg, #5b8cff, #8b5cf6); }
 .msg .body { min-width: 0; flex: 1; }
 .msg .who { font-size: 11px; color: var(--muted-2); margin-bottom: 5px; }
+.msg.user { justify-content: flex-end; }
 .msg.user .body {
+  flex: 0 1 auto; max-width: 78%;
   background: rgba(91, 140, 255, 0.13);
   border: 1px solid rgba(91, 140, 255, 0.2);
   border-radius: 12px;
