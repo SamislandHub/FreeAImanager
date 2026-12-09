@@ -287,16 +287,13 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
       <div className="chat-scroll" ref={scrollRef}>
         <div className="chat-inner">
           {noMessages && (
-            <div className="chat-hero">
+            <div className="chat-hero" onClick={() => inputRef.current?.focus()}>
               <div className="hero-mark">✦</div>
               {current && current.hasKey ? (
                 <>
                   <h2>{current.name}</h2>
                   <div className="hero-chip">{current.search ? '读搜索结果页' : current.model || '默认模型'}</div>
                   <p>{current.search ? '输入问题，我打开结果页把 AI 摘要读回来，末尾附来源链接。' : '直接调用 API，回答逐字流式输出，不打开任何网页。'}</p>
-                  <button className="hero-btn" onClick={() => inputRef.current?.focus()}>
-                    在下面输入框开始提问
-                  </button>
                 </>
               ) : (
                 <>
