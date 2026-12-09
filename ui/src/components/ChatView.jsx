@@ -292,7 +292,7 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
               {current && current.hasKey ? (
                 <>
                   <h2>{current.name}</h2>
-                  <div className="hero-chip">{current.model || '默认模型'}</div>
+                  <div className="hero-chip">{current.search ? '读搜索结果页' : current.model || '默认模型'}</div>
                   <button className="hero-btn" onClick={() => inputRef.current?.focus()}>
                     在下面输入框开始提问
                   </button>
