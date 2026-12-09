@@ -1,8 +1,19 @@
-import { useEffect, useRef, useState, memo } from 'react';
+import { useEffect, useRef, useState, memo, lazy, Suspense } from 'react';
 import { IconSend, IconStop, IconCaret } from './icons.jsx';
 import { api, availableProviders, providerGroups, CHAT_ID, LOGIN_LABEL } from '../lib/api.js';
 import { mdToHtml, escapeHtml } from '../lib/md.js';
 import { toast } from '../lib/toast.js';
+
+// 流式渲染器（streamdown）单独打包，首屏不加载，第一条 AI 回复时才拉取
+const Markdown = lazy(() => import('./Markdown.jsx'));
+
+function MdFallback({ text }) {
+  return (
+    <div className="md">
+      <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{text}</div>
+    </div>
+  );
+}
 
 const MSG_KEY = 'fai.chat.messages';
 const PROV_KEY = 'fai.chat.provider';
@@ -22,7 +33,9 @@ const Message = memo(function Message({ m, providerName }) {
       <div className="avatar">AI</div>
       <div className="body">
         <div className="who">{providerName || 'AI'}</div>
-        <div className="md" dangerouslySetInnerHTML={{ __html: mdToHtml(m.content) }} />
+        <Suspense fallback={<MdFallback text={m.content} />}>
+          <Markdown text={m.content} />
+        </Suspense>
       </div>
     </div>
   );
@@ -316,7 +329,13 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
               <div className="avatar">AI</div>
               <div className="body">
                 <div className="who">{current?.name || 'AI'}</div>
-                <div className="md" dangerouslySetInnerHTML={{ __html: (acc ? mdToHtml(acc) : '') + '<span class="cursor"></span>' }} />
+                {acc ? (
+                  <Suspense fallback={<MdFallback text={acc} />}>
+                    <Markdown text={acc} streaming />
+                  </Suspense>
+                ) : (
+                  <div className="md"><span className="cursor" /></div>
+                )}
               </div>
             </div>
           )}

@@ -26,5 +26,15 @@ export default defineConfig({
     emptyOutDir: true,
     target: 'chrome142',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        // 把流式渲染器拆成独立 chunk，首屏不加载；mermaid 只画图时才拉
+        manualChunks(id) {
+          if (id.includes('node_modules/mermaid') || id.includes('node_modules/@mermaid')) return 'mermaid';
+          if (id.includes('node_modules/streamdown') || id.includes('node_modules/shiki') || id.includes('node_modules/@shikijs')) return 'streamdown';
+          return undefined;
+        },
+      },
+    },
   },
 });
