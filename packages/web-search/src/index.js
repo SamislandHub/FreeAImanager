@@ -2,6 +2,7 @@
 
 const { fuse, runEngine, normalizeUrl } = require('./aggregate');
 const { needsResolve, resolveRedirect, defaultFetch } = require('./fetcher');
+const { filterRelevant } = require('./relevance');
 
 const BUILTIN = ['baidu', 'bing', 'sogou', 'duckduckgo', 'google'];
 
@@ -88,17 +89,43 @@ function createSearcher(options = {}) {
     const stats = [];
     const lists = [];
     const groups = [];
+    const relevance = {};
+    const checkRelevance = opts.relevance !== false && options.relevance !== false;
+
     settled.forEach((s) => {
       stats.push(s.info);
       if (s.ok) {
-        lists.push(s.value);
+        let items = s.value.items;
+        // 相关性兜底：引擎识别不出查询时会降级返回另一批东西，
+        // 这里把明显不相关的条目剔掉，全不相关就当作该引擎失败
+        if (checkRelevance) {
+          const r = filterRelevant(items, q);
+          if (r.dropped) relevance[s.value.engine] = { kept: r.kept.length, dropped: r.dropped };
+          items = r.kept;
+        }
+        const name = (registry.get(s.value.engine) || {}).name || s.value.engine;
+        if (!items.length) {
+          errors[s.value.engine] = '结果与查询不相关（引擎可能降级了），已丢弃';
+          groups.push({
+            id: s.value.engine,
+            name,
+            ok: false,
+            ms: s.value.ms,
+            count: 0,
+            error: errors[s.value.engine],
+            items: [],
+          });
+          return;
+        }
+        const value = { ...s.value, items };
+        lists.push(value);
         groups.push({
-          id: s.value.engine,
-          name: (registry.get(s.value.engine) || {}).name || s.value.engine,
+          id: value.engine,
+          name,
           ok: true,
-          ms: s.value.ms,
-          count: s.value.items.length,
-          items: s.value.items.slice(0, limit),
+          ms: value.ms,
+          count: items.length,
+          items: items.slice(0, limit),
         });
       } else {
         errors[s.engine] = s.error;
@@ -161,6 +188,7 @@ function createSearcher(options = {}) {
       results,
       groups,
       errors,
+      relevance,
       stats,
       engines: lists.map((l) => ({ id: l.engine, count: l.items.length, ms: l.ms })),
     };

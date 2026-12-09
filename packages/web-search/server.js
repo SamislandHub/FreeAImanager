@@ -22,6 +22,8 @@ const fs = require('fs');
 const path = require('path');
 const { createSearcher } = require('./index');
 const { createCurlFetch } = require('./src/fetcher-curl');
+const { read, readMany } = require('./src/reader');
+const { buildContext, buildPrompt } = require('./src/context');
 
 const PORT = Number(
   (process.argv.find((a) => a.startsWith('--port=')) || '').split('=')[1] || process.env.PORT || 7711
@@ -30,10 +32,11 @@ const PORT = Number(
 // 默认用系统 curl 抓：undici 的 TLS 指纹会被必应识别，直接回空 body。
 // 加 --fetch=node 可切回原生 fetch 对比。
 const useNodeFetch = process.argv.includes('--fetch=node');
+const curlFetch = useNodeFetch ? undefined : createCurlFetch();
 
 const searcher = createSearcher({
   engines: ['baidu', 'bing', 'sogou'],
-  fetch: useNodeFetch ? undefined : createCurlFetch(),
+  fetch: useNodeFetch ? undefined : curlFetch,
   timeout: 12000,
   retry: 1,
 });
@@ -202,6 +205,61 @@ const server = http.createServer(async (req, res) => {
         req.method === 'POST' ? await readBody(req) : Object.fromEntries(url.searchParams.entries());
       const { status, body } = await handleSearch(params);
       return send(res, status, body);
+    }
+
+    // 单篇正文提取
+    if (p === '/api/read') {
+      const target = url.searchParams.get('url');
+      if (!target) return send(res, 400, { ok: false, error: '缺少 url' });
+      try {
+        const doc = await read(target, { fetch: curlFetch, timeout: 15000 });
+        return send(res, 200, { ok: true, ...doc });
+      } catch (err) {
+        return send(res, 200, { ok: false, url: target, error: err.message });
+      }
+    }
+
+    // 搜索 → 抓正文 → 打包成上下文（不调模型，交给宿主自己发）
+    if (p === '/api/context') {
+      const params =
+        req.method === 'POST' ? await readBody(req) : Object.fromEntries(url.searchParams.entries());
+      const q = String(params.q || '').trim();
+      if (!q) return send(res, 400, { ok: false, error: '缺少参数 q' });
+
+      const engines = String(params.engines || 'bing')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const budget = Math.min(40000, Math.max(2000, Number(params.budget) || 12000));
+      const perDoc = Math.min(8000, Math.max(500, Number(params.perDoc) || 3000));
+      const topN = Math.min(8, Math.max(1, Number(params.top) || 4));
+
+      const t0 = Date.now();
+      const found = await searcher(q, { engines, limit: 10 });
+      const candidates = found.groups
+        .filter((g) => g.ok)
+        .flatMap((g) => g.items)
+        .slice(0, topN * 3);
+
+      // 多读几篇备选：百度百科、知乎这类站经常反爬，抓不到就顺延下一篇
+      const { docs, failed } = await readMany(
+        candidates.map((c) => ({ url: c.url, title: c.title })),
+        { fetch: curlFetch, concurrency: 3, max: Math.min(10, topN * 3), timeout: 15000 }
+      );
+      const picked = docs.slice(0, topN);
+      const ctx = buildContext(picked, { budget, perDoc });
+      const prompt = buildPrompt(q, ctx, { today: new Date().toISOString().slice(0, 10) });
+
+      return send(res, 200, {
+        ok: true,
+        query: q,
+        tookMs: Date.now() - t0,
+        context: ctx.text,
+        sources: ctx.used,
+        prompt,
+        chars: ctx.chars,
+        read: { ok: picked.length, tried: candidates.length, failed },
+      });
     }
 
     if (p === '/' || p === '/index.html' || p === '/demo') {
