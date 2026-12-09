@@ -235,18 +235,23 @@ GET /api/context?q=量子计算 九章&engines=bing&top=3&budget=8000
 ```bash
 # 配置：复制 config.example.json → config.local.json 填 baseUrl / apiKey / model
 # 也可以用环境变量 ASK_BASE_URL / ASK_API_KEY / ASK_MODEL
-POST /api/ask  { "q": "九章四号有什么突破", "engines": "baidu,bing", "top": 3 }
+POST /api/ask  { "q": "九章四号有什么突破", "engines": "baidu,bing", "top": 3, "mode": "auto" }
 ```
+
+`mode` 为 `auto`（默认，模型自己判断要不要联网）/ `always` / `never`，见下文。
 
 返回 SSE 流，前端按顺序收：
 
 ```
-{ "type": "stage",   "stage": "search" | "read" | "answer" }
-{ "type": "sources", "sources": [{index,title,url,site,tier,chars}], "read": {ok,tried} }
-{ "type": "delta",   "text": "增量文本" }
-{ "type": "done",    "tookMs": 12300, "read": {ok,tried,failed} }
-{ "type": "error",   "error": "…" }
+{ "type": "stage",    "stage": "judge" | "search" | "read" | "summary" | "answer" }
+{ "type": "decision", "search": true, "why": "实时价格需联网", "query": "黄金价格 今日 每克", "source": "model" }
+{ "type": "sources",  "sources": [{index,title,url,site,tier,chars}], "summary": "…", "read": {ok,tried} }
+{ "type": "delta",    "text": "增量文本" }
+{ "type": "done",     "tookMs": 12300, "read": {ok,tried,failed}, "direct": false }
+{ "type": "error",    "error": "…" }
 ```
+
+判定不用搜时没有 `sources`，`done.direct` 为 `true`。
 
 浏览器打开 `http://127.0.0.1:7711/` 就是助手界面，`/?q=问题` 可直链。
 
@@ -307,6 +312,73 @@ parseSummary(html)  // → { text, kinds: ['AI摘要','权威来源'], chars } |
 模型自己就把「摘要说的」和「原文能证的」分开了。这也是摘要卡值得用的原因：
 它覆盖面比单篇正文宽，但 credibility 层级的区别必须显式告诉模型，否则它会把摘要当原文转述。
 
+## 让它先想一下要不要联网
+
+不是每个问题都值得搜。「`==` 和 `===` 有什么区别」去搜一遍，除了多花十秒、
+捞回一堆博客园文章，没有任何好处；反而可能被低质文章带偏。
+
+真实 AI 助手（包括 ChatGPT、豆包）都是这个思路：模型自己判断。
+我们的模型是 `qwen4-35b-a3b` 这类第三方 OpenAI 兼容接口，**不一定支持 function calling**，
+所以不走「模型调 search 工具」，而是用一个更便宜的办法：
+
+> 只问它一句「这问题要不要联网？」，120 token、`temperature=0`、关掉思维链，只让它吐 JSON。
+
+```
+{ "search": true, "query": "黄金价格 今日 每克", "why": "实时价格需要联网" }
+```
+
+实现在 `src/router.js`：
+
+```js
+const { decide } = require('./src/router');
+const d = await decide(llm, '现在黄金多少钱一克', { today: '2026-12-09' });
+// { search: true, query: '黄金价格 今日 每克', why: '实时价格需要联网', source: 'model' }
+```
+
+提示词里只放三类信号：当前日期（模型不知道「今天」是哪天）、更新时间敏感清单
+（价格、比分、政策、版本号、人事、财报）、免搜清单（闲聊、写代码、翻译、常识、改写）。
+解析用括号配对抠 JSON，容忍 ```json 包裹和前后废话；模型抽风时退到 `TIMELY` 正则兜底，
+**错了宁可多搜一次**——多搜只是慢几秒，漏搜会给出过期答案。
+
+**顺带赚到一次查询改写**。模型给出 `search` 的同时会顺手把问题压成检索词：
+
+| 原问题 | 检索词 |
+| --- | --- |
+| 九章四号量子计算原型机有什么突破 | 九章四号 量子计算原型机 突破 |
+| 现在黄金多少钱一克 | 黄金价格 今日 每克 |
+
+中文长问题直接丢给搜索引擎命中率很差（引擎会整句切词，还带「有什么」这种噪声），
+改写后好很多。回答仍然针对**原问题**，检索词只用于搜索。
+
+### 三档开关
+
+`POST /api/ask` 的 `mode`：
+
+| mode | 行为 |
+| --- | --- |
+| `auto`（默认） | 模型判断，判断不出就走兜底 |
+| `always` | 强制搜索（用户想自己确认时） |
+| `never` | 直接用自己的知识答，不搜 |
+
+`auto` 的判断耗时 450–700ms（首次冷启动 2.4s），相比搜索的 6–15s 可以忽略。
+判定不需要搜时走 `direct` 分支：`stage:'answer', direct:true` → `delta` → `done{direct:true}`，
+**不产生 sources，也不要求标引用**，system prompt 要求「不确定就直说不确定」。
+
+实测 8/8 判断正确：
+
+| 问题 | 判断 | 理由 |
+| --- | --- | --- |
+| 你好，你是谁 | 不搜 | 自我介绍 |
+| JS 里 `==` 和 `===` 有什么区别 | 不搜 | 语言基础概念 |
+| 帮我写个冒泡排序 | 不搜 | 通用算法 |
+| 把这句话翻译成英文：今天天气不错 | 不搜 | 简单翻译 |
+| 九章四号量子计算原型机有什么突破 | 搜 | 具体型号需确认最新信息 |
+| 现在黄金多少钱一克 | 搜 | 实时价格 |
+| Qwen3.5 35B A3B 采用什么架构 | 搜 | 2026 年新模型 |
+| 2026 年新能源车购置税政策是什么 | 搜 | 具体政策 |
+
+同一台机器对比：不搜的问题 4.1s 出 926 字，搜的问题 12.1s 出 1337 字（含抓 6 篇正文）。
+
 ## 已知限制
 
 - **会被软限流**。同一个 IP 连着打十几次搜索引擎，之后会收到 `200` 空 body 或者
@@ -352,6 +424,13 @@ packages/web-search/
 │   ├── fetcher.js        原生 fetch、跳转解析
 │   ├── fetcher-curl.js   curl 抓取器（UA 轮换 + 空响应重试）
 │   ├── html.js           微型 HTML 工具（无 cheerio）
+│   ├── extract.js        正文提取（Readability 简化版）
+│   ├── reader.js         抓正文 + 质量闸门
+│   ├── relevance.js      2-gram 相关性校验
+│   ├── context.js        [S]/[N] 打包 + 提示词
+│   ├── rank.js           来源分档与排序
+│   ├── llm.js            OpenAI 兼容流式客户端（零依赖）
+│   ├── router.js         要不要联网的判断器 + 查询改写
 │   └── engines/          baidu / bing / sogou / google / duckduckgo
 ├── demo/index.html       演示页
 └── test/run.js           命令行实测：node test/run.js "关键词" baidu,bing

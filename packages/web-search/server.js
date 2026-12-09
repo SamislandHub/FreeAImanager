@@ -25,6 +25,7 @@ const { createCurlFetch } = require('./src/fetcher-curl');
 const { read, readMany } = require('./src/reader');
 const { buildContext, buildPrompt } = require('./src/context');
 const { createLLM } = require('./src/llm');
+const { decide } = require('./src/router');
 const { blocksOf, score } = require('./src/relevance');
 const { rankCandidates, tierOf } = require('./src/rank');
 
@@ -272,9 +273,68 @@ const server = http.createServer(async (req, res) => {
 
       const t0 = Date.now();
       try {
-        sse({ type: 'stage', stage: 'search', engines });
+        /* ---------- 先判断要不要联网 ----------
+         * auto：让模型判断；always：用户强制搜；never：直接用自己的知识答。
+         * 判断是一次极短的分类调用（120 token、关思维链），实测 450-700ms。 */
+        const mode = ['auto', 'always', 'never'].includes(String(params.mode)) ? String(params.mode) : 'auto';
+        sse({ type: 'stage', stage: 'judge' });
 
-        const found = await searcher(q, { engines, limit: 10 });
+        let decision;
+        if (mode === 'never') {
+          decision = { search: false, why: '已设为不联网', source: 'forced', query: q };
+        } else if (mode === 'always') {
+          decision = { search: true, why: '已设为强制联网', source: 'forced', query: q };
+        } else {
+          decision = await decide(llm, q, { today: new Date().toISOString().slice(0, 10) });
+        }
+        sse({
+          type: 'decision',
+          search: decision.search,
+          why: decision.why,
+          query: decision.query || q,
+          source: decision.source,
+          mode,
+        });
+
+        // 不用搜：直接用自己的知识答，省掉 4-15 秒的搜索抓取
+        if (!decision.search) {
+          sse({ type: 'stage', stage: 'answer', direct: true });
+          let chars = 0;
+          for await (const c of llm.stream(
+            [
+              {
+                role: 'system',
+                content:
+                  '你是一个简洁、诚实的助手。用你自己的知识回答，先给结论再给依据。' +
+                  `今天是 ${new Date().toISOString().slice(0, 10)}。` +
+                  '不确定的地方要直说不确定，不要编造具体数字或日期。',
+              },
+              { role: 'user', content: q },
+            ],
+            { maxTokens: 1400, thinking: false }
+          )) {
+            if (c.type === 'delta') {
+              chars += c.text.length;
+              sse({ type: 'delta', text: c.text });
+            }
+          }
+          sse({
+            type: 'done',
+            direct: true,
+            tookMs: Date.now() - t0,
+            chars,
+            read: { ok: 0, tried: 0 },
+          });
+          res.end();
+          return;
+        }
+
+        // 用改写后的检索词去搜：模型把「九章四号量子计算原型机有什么突破」
+        // 压成「九章四号 量子计算原型机 突破」，引擎命中率高不少
+        const searchQuery = decision.query && decision.query.trim() ? decision.query.trim() : q;
+        sse({ type: 'stage', stage: 'search', engines, query: searchQuery });
+
+        const found = await searcher(searchQuery, { engines, limit: 10 });
         const groups = (found.groups || []).map((g) => ({
           id: g.id,
           name: g.name,
