@@ -96,7 +96,13 @@
       <div class="stage" id="stage">
         <div class="chat" id="chatView" hidden>
           <div class="chat-bar">
-            <select id="chatProvider" class="chat-select"></select>
+            <div class="chat-picker" id="chatPicker">
+              <button type="button" id="chatProviderBtn" class="chat-select" aria-haspopup="listbox" aria-expanded="false" title="选择对话来源">
+                <span class="cs-text" id="chatProviderLabel">加载中</span>
+                <svg class="cs-caret" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+              </button>
+              <div class="chat-menu" id="chatProviderMenu" role="listbox" hidden></div>
+            </div>
             <input id="chatModel" class="chat-model" placeholder="模型 ID" spellcheck="false" />
             <span class="chat-state" id="chatState"></span>
             <div class="grow"></div>

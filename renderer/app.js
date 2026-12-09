@@ -454,7 +454,11 @@ function updateTopbar() {
     badge.textContent = 'AI';
     badge.style.setProperty('--c', '#6f6bff');
     $('#curName').textContent = '本地 API 对话';
-    $('#curUrl').textContent = p ? `${p.name} · ${($('#chatModel').value || p.model)}` : '还没配置供应商';
+    $('#curUrl').textContent = p
+      ? p.search
+        ? `${p.name} · 读搜索结果页${p.proxyNote ? ' · 走代理' : ''}`
+        : `${p.name} · ${$('#chatModel').value || p.model}`
+      : '还没配置供应商';
     $('#zoomLabel').textContent = '100%';
     ['back', 'forward', 'reload', 'home', 'openExternal'].forEach((c) => {
       const btn = document.querySelector(`[data-cmd="${c}"]`);
@@ -1200,17 +1204,40 @@ function bindChat() {
   renderProviderSelect();
   renderChat();
 
-  $('#chatProvider').addEventListener('change', (e) => {
-    chat.providerId = e.target.value;
-    localStorage.setItem('fai.chat.provider', chat.providerId);
-    const p = currentProvider();
-    if (p) {
-      const model = $('#chatModel');
-      model.value = p.search ? '' : p.model;
-      model.disabled = !!p.search;
-      model.placeholder = p.search ? (p.proxyNote ? '由搜索结果页决定 · 走代理' : '由搜索结果页决定') : '模型 ID';
+  const pbtn = $('#chatProviderBtn');
+  pbtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleProviderMenu();
+  });
+  pbtn.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      openProviderMenu();
+      moveActive(e.key === 'ArrowDown' ? 1 : -1);
     }
-    updateTopbar();
+  });
+  $('#chatProviderMenu').addEventListener('click', (e) => {
+    const item = e.target.closest('.cm-item');
+    if (item) chooseProvider(item.dataset.id);
+  });
+  document.addEventListener('click', (e) => {
+    if (!$('#chatPicker').contains(e.target)) closeProviderMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if ($('#chatProviderMenu').hidden) return;
+    if (e.key === 'Escape') {
+      closeProviderMenu();
+      pbtn.focus();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      moveActive(e.key === 'ArrowDown' ? 1 : -1);
+    } else if (e.key === 'Enter') {
+      const cur = $('#chatProviderMenu .cm-item.active');
+      if (cur) {
+        e.preventDefault();
+        chooseProvider(cur.dataset.id);
+      }
+    }
   });
 
   $('#chatModel').addEventListener('input', () => updateTopbar());
@@ -1256,29 +1283,108 @@ function currentProvider() {
 }
 
 // 除了配置里的 API 供应商，再挂三个「搜索引擎 AI 摘要」：不是接口，是去读搜索结果页
+const SEARCH_PROVIDERS = [
+  { id: 'search:baidu', name: '百度 AI 摘要', model: '—', hasKey: true, search: 'baidu' },
+  { id: 'search:bing', name: '必应 AI 回答', model: '—', hasKey: true, search: 'bing' },
+  { id: 'search:google', name: 'Google AI 概览', model: '—', hasKey: true, search: 'google', proxyNote: true },
+];
+
 function chatProviders() {
-  return (state.providers || []).concat([
-    { id: 'search:baidu', name: '百度 AI 摘要', model: '—', hasKey: true, search: 'baidu' },
-    { id: 'search:bing', name: '必应 AI 回答', model: '—', hasKey: true, search: 'bing' },
-    { id: 'search:google', name: 'Google AI 概览', model: '—', hasKey: true, search: 'google', proxyNote: true },
-  ]);
+  return (state.providers || []).concat(SEARCH_PROVIDERS);
+}
+
+// 下拉里的分组：AI 问答在上，API 供应商在下
+function providerGroups() {
+  return [
+    { title: 'AI 问答 · 读搜索结果页', kind: 'search', items: SEARCH_PROVIDERS },
+    { title: 'API 供应商', kind: 'api', items: state.providers || [] },
+  ];
+}
+
+function applyProviderUi(p) {
+  if (!p) return;
+  const model = $('#chatModel');
+  model.value = p.search ? '' : p.model;
+  model.disabled = !!p.search;
+  model.placeholder = p.search ? (p.proxyNote ? '由搜索结果页决定 · 走代理' : '由搜索结果页决定') : '模型 ID';
+  $('#chatProviderLabel').textContent = p.name;
+  $('#chatProviderBtn').title = p.search
+    ? `${p.name} · 读搜索结果页${p.proxyNote ? ' · 走代理' : ''}`
+    : `${p.name} · ${p.hasKey ? '已配置 Key' : '未配置 Key'}`;
 }
 
 function renderProviderSelect() {
-  const sel = $('#chatProvider');
-  sel.innerHTML = chatProviders()
-    .map((p) => `<option value="${p.id}">${escapeHtml(p.name)}${p.hasKey ? '' : ' · 未配置 Key'}</option>`)
+  const list = chatProviders();
+  if (!chat.providerId || !list.some((p) => p.id === chat.providerId)) {
+    chat.providerId = (list[0] || {}).id;
+  }
+
+  $('#chatProviderMenu').innerHTML = providerGroups()
+    .filter((g) => g.items.length)
+    .map(
+      (g) => `<div class="cm-group">${escapeHtml(g.title)}</div>` +
+        g.items
+          .map((p) => {
+            const on = p.id === chat.providerId;
+            const tag = g.kind === 'search'
+              ? `<span class="cm-chip${p.proxyNote ? ' proxy' : ''}">${p.proxyNote ? '走代理' : '网页'}</span>`
+              : `<span class="cm-dot${p.hasKey ? ' ok' : ''}"></span><span class="cm-note">${p.hasKey ? '已配置' : '未配置'}</span>`;
+            return `<button type="button" class="cm-item${on ? ' on' : ''}" role="option" aria-selected="${on}" data-id="${p.id}">
+              <span class="cm-name">${escapeHtml(p.name)}</span>${tag}
+            </button>`;
+          })
+          .join('')
+    )
     .join('');
 
-  const p = currentProvider();
-  if (p) {
-    chat.providerId = chat.providerId && sel.querySelector(`option[value="${chat.providerId}"]`) ? chat.providerId : p.id;
-    sel.value = chat.providerId;
-    const model = $('#chatModel');
-    model.value = p.search ? '' : p.model;
-    model.disabled = !!p.search;
-    model.placeholder = p.search ? (p.proxyNote ? '由搜索结果页决定 · 走代理' : '由搜索结果页决定') : '模型 ID';
+  applyProviderUi(currentProvider());
+}
+
+function chooseProvider(id) {
+  const p = chatProviders().find((x) => x.id === id);
+  closeProviderMenu();
+  if (!p) return;
+  chat.providerId = p.id;
+  localStorage.setItem('fai.chat.provider', p.id);
+  renderProviderSelect();
+  updateTopbar();
+}
+
+function toggleProviderMenu() {
+  if ($('#chatProviderMenu').hidden) openProviderMenu();
+  else closeProviderMenu();
+}
+
+function openProviderMenu() {
+  const menu = $('#chatProviderMenu');
+  if (!menu.hidden) return;
+  menu.hidden = false;
+  $('#chatProviderBtn').setAttribute('aria-expanded', 'true');
+  $('#chatPicker').classList.add('open');
+  const items = menu.querySelectorAll('.cm-item');
+  const on = menu.querySelector('.cm-item.on') || items[0];
+  items.forEach((n) => n.classList.remove('active'));
+  if (on) {
+    on.classList.add('active');
+    on.scrollIntoView({ block: 'nearest' });
   }
+}
+
+function closeProviderMenu() {
+  $('#chatProviderMenu').hidden = true;
+  $('#chatProviderBtn').setAttribute('aria-expanded', 'false');
+  $('#chatPicker').classList.remove('open');
+}
+
+function moveActive(step) {
+  const items = [...$('#chatProviderMenu').querySelectorAll('.cm-item')];
+  if (!items.length) return;
+  let i = items.findIndex((n) => n.classList.contains('active'));
+  i = i < 0 ? (step > 0 ? -1 : 0) : i;
+  items.forEach((n) => n.classList.remove('active'));
+  const next = items[(i + step + items.length) % items.length];
+  next.classList.add('active');
+  next.scrollIntoView({ block: 'nearest' });
 }
 
 function autoGrow() {
