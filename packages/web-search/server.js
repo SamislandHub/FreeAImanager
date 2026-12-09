@@ -26,6 +26,7 @@ const { read, readMany } = require('./src/reader');
 const { buildContext, buildPrompt } = require('./src/context');
 const { createLLM } = require('./src/llm');
 const { decide } = require('./src/router');
+const { runAgent } = require('./src/agent');
 const { blocksOf, score } = require('./src/relevance');
 const { rankCandidates, tierOf } = require('./src/rank');
 
@@ -273,19 +274,90 @@ const server = http.createServer(async (req, res) => {
 
       const t0 = Date.now();
       try {
-        /* ---------- 先判断要不要联网 ----------
-         * auto：让模型判断；always：用户强制搜；never：直接用自己的知识答。
-         * 判断是一次极短的分类调用（120 token、关思维链），实测 450-700ms。 */
-        const mode = ['auto', 'always', 'never'].includes(String(params.mode)) ? String(params.mode) : 'auto';
-        sse({ type: 'stage', stage: 'judge' });
+        /* ---------- 先决定走哪条路 ----------
+         * agent（默认）：把 web_search / read_url 注册成工具，让模型自己在推理里决定调什么、去哪找。
+         *   实测这台模型原生支持 function calling，且会并行发多个 query、自己挑引擎。
+         * auto：先用 120 token 的极短调用快速判断要不要联网，要搜再进工具循环。
+         *   不搜的问题不用付"带工具思考"的 6 秒首字代价。
+         * always：强制进工具循环，第一轮只许调工具。
+         * never：不传工具，直接用自身知识答。
+         * judge：旧的两段式（判断 + 固定管线，只能给一个 query），留作对比。
+         */
+        const mode = ['agent', 'auto', 'always', 'never', 'judge'].includes(String(params.mode))
+          ? String(params.mode)
+          : 'agent';
 
+        const today = new Date().toISOString().slice(0, 10);
+
+        // 不用联网时直接用自身知识答，要求它别拿旧知识硬编数字
+        const answerDirect = async (why) => {
+          sse({ type: 'stage', stage: 'answer', direct: true });
+          let n = 0;
+          for await (const c of llm.stream(
+            [
+              {
+                role: 'system',
+                content:
+                  '你是一个简洁、诚实的助手。用你自己的知识回答，先给结论再给依据。' +
+                  `今天是 ${today}。` +
+                  '不确定的地方要直说不确定，不要编造具体数字或日期。' +
+                  '如果你的知识可能已经过时（价格、政策、版本号、比分），要提醒用户这一点。',
+              },
+              { role: 'user', content: q },
+            ],
+            { maxTokens: 1600, thinking: false }
+          )) {
+            if (c.type === 'delta') {
+              n += c.text.length;
+              sse({ type: 'delta', text: c.text });
+            }
+          }
+          sse({ type: 'done', direct: true, why, tookMs: Date.now() - t0, chars: n, read: { ok: 0, tried: 0 } });
+          res.end();
+        };
+
+        if (mode === 'auto') {
+          sse({ type: 'stage', stage: 'judge' });
+          const d = await decide(llm, q, { today });
+          sse({ type: 'decision', search: d.search, why: d.why, query: d.query || q, source: d.source, mode });
+          if (!d.search) return answerDirect(d.why);
+        }
+
+        if (mode === 'agent' || mode === 'always' || mode === 'auto') {
+          sse({ type: 'stage', stage: 'agent' });
+          const out = await runAgent({
+            llm,
+            searcher,
+            curlFetch,
+            engines,
+            question: q,
+            top: topN,
+            perDoc,
+            today,
+            forceSearch: mode === 'always',
+            onEvent: (evt) => sse(evt),
+          });
+          sse({
+            type: 'done',
+            direct: out.sources.length === 0,
+            tookMs: Date.now() - t0,
+            chars: out.chars,
+            read: { ok: out.sources.length, tried: out.sources.length },
+            wrote: out.sources.length > 0,
+            sources: out.sources,
+          });
+          res.end();
+          return;
+        }
+
+        // 只剩两档：never（直答）和 judge（两段式判断）
         let decision;
         if (mode === 'never') {
-          decision = { search: false, why: '已设为不联网', source: 'forced', query: q };
-        } else if (mode === 'always') {
-          decision = { search: true, why: '已设为强制联网', source: 'forced', query: q };
-        } else {
-          decision = await decide(llm, q, { today: new Date().toISOString().slice(0, 10) });
+          return answerDirect('已设为不联网');
+        }
+        {
+          sse({ type: 'stage', stage: 'judge' });
+          decision = await decide(llm, q, { today });
         }
         sse({
           type: 'decision',
@@ -298,35 +370,7 @@ const server = http.createServer(async (req, res) => {
 
         // 不用搜：直接用自己的知识答，省掉 4-15 秒的搜索抓取
         if (!decision.search) {
-          sse({ type: 'stage', stage: 'answer', direct: true });
-          let chars = 0;
-          for await (const c of llm.stream(
-            [
-              {
-                role: 'system',
-                content:
-                  '你是一个简洁、诚实的助手。用你自己的知识回答，先给结论再给依据。' +
-                  `今天是 ${new Date().toISOString().slice(0, 10)}。` +
-                  '不确定的地方要直说不确定，不要编造具体数字或日期。',
-              },
-              { role: 'user', content: q },
-            ],
-            { maxTokens: 1400, thinking: false }
-          )) {
-            if (c.type === 'delta') {
-              chars += c.text.length;
-              sse({ type: 'delta', text: c.text });
-            }
-          }
-          sse({
-            type: 'done',
-            direct: true,
-            tookMs: Date.now() - t0,
-            chars,
-            read: { ok: 0, tried: 0 },
-          });
-          res.end();
-          return;
+          return answerDirect(decision.why);
         }
 
         // 用改写后的检索词去搜：模型把「九章四号量子计算原型机有什么突破」

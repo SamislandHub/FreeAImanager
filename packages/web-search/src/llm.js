@@ -20,7 +20,8 @@ function createLLM(opts = {}) {
   const timeout = opts.timeout || 120000;
 
   /**
-   * @returns async generator，yield { type: 'reasoning'|'delta', text }
+   * @param o.tools  OpenAI 格式的工具表；给了就走 function calling
+   * @returns async generator，yield { type: 'reasoning'|'delta'|'tool_calls', text|calls }
    */
   async function* stream(messages, o = {}) {
     const ctrl = new AbortController();
@@ -39,8 +40,12 @@ function createLLM(opts = {}) {
           stream: true,
           temperature: o.temperature === undefined ? 0.3 : o.temperature,
           max_tokens: o.maxTokens || 1600,
-          // 千问系的开关：搜索总结不需要思维链，开着会白烧一倍的 token
-          ...(o.thinking === false ? { enable_thinking: false } : {}),
+          ...(o.tools && o.tools.length
+            ? { tools: o.tools, tool_choice: o.tool_choice || 'auto' }
+            : {}),
+          // 千问系的开关：搜索总结不需要思维链，开着会白烧一倍的 token。
+          // 注意：带 tools 时千万别关 —— 实测关掉后模型不再调工具，直接用旧知识硬答。
+          ...(o.thinking === false && !(o.tools && o.tools.length) ? { enable_thinking: false } : {}),
         }),
         signal: ctrl.signal,
       });
@@ -58,6 +63,7 @@ function createLLM(opts = {}) {
     const reader = resp.body.getReader();
     const dec = new TextDecoder();
     let buf = '';
+    const calls = []; // 流式下 tool_calls 是分片到达的，按 index 拼
     try {
       for (;;) {
         const { done, value } = await reader.read();
@@ -80,6 +86,15 @@ function createLLM(opts = {}) {
           const d = j.choices && j.choices[0] && j.choices[0].delta;
           if (!d) continue;
           if (d.reasoning_content) yield { type: 'reasoning', text: d.reasoning_content };
+          if (d.tool_calls) {
+            for (const c of d.tool_calls) {
+              const i = c.index === undefined ? 0 : c.index;
+              const slot = (calls[i] = calls[i] || { id: '', type: 'function', function: { name: '', arguments: '' } });
+              if (c.id) slot.id = c.id;
+              if (c.function && c.function.name) slot.function.name = c.function.name;
+              if (c.function && c.function.arguments) slot.function.arguments += c.function.arguments;
+            }
+          }
           if (d.content) yield { type: 'delta', text: d.content };
         }
       }
@@ -90,6 +105,14 @@ function createLLM(opts = {}) {
       } catch {
         /* 流已结束 */
       }
+    }
+    // 一轮生成结束后，如果模型是在要工具，最后一次性交出去（并行多个）
+    const called = calls.filter(Boolean).filter((c) => c.function.name);
+    if (called.length) {
+      called.forEach((c, i) => {
+        if (!c.id) c.id = `call_${Date.now()}_${i}`;
+      });
+      yield { type: 'tool_calls', calls: called };
     }
   }
 

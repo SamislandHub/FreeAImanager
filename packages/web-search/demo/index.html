@@ -181,8 +181,9 @@
     <div class="brand">搜索助手<span>先判断，再决定搜不搜</span></div>
     <div class="ctrls">
       <select class="eng" id="mode">
-        <option value="auto">自动判断</option>
-        <option value="always">总是联网</option>
+        <option value="auto">自动（先判断再决定）</option>
+        <option value="agent">工具模式（模型自己找）</option>
+        <option value="always">强制联网</option>
         <option value="never">不联网</option>
       </select>
       <select class="eng" id="engines">
@@ -400,13 +401,20 @@ async function run() {
         try { ev = JSON.parse(part.slice(5)); } catch { continue; }
 
         if (ev.type === 'stage') {
+          if (ev.stage === 'agent') elTraceText.textContent = '正在思考…';
           if (ev.stage === 'judge') elTraceText.textContent = '正在判断要不要联网…';
           if (ev.stage === 'search')
             elTraceText.textContent =
               '搜索 ' + (ev.engines || []).join(' / ') + (ev.query ? ` · ${ev.query}` : '');
-          if (ev.stage === 'read') elTraceText.textContent = '抓到 ' + ev.total + ' 条，正在读正文…';
-          if (ev.stage === 'summary') elTraceText.textContent = `已拿到引擎 AI 摘要 ${ev.chars} 字，正在读正文…`;
+          if (ev.stage === 'read') elTraceText.textContent = `已读 ${ev.ok || ev.total} 篇正文…`;
+          if (ev.stage === 'summary') elTraceText.textContent = `拿到引擎 AI 摘要 ${ev.chars} 字…`;
           if (ev.stage === 'answer') elTraceText.textContent = ev.direct ? '直接回答…' : '正在生成回答…';
+        } else if (ev.type === 'tool') {
+          elTrace.classList.remove('off');
+          elTraceText.textContent =
+            ev.name === 'web_search'
+              ? `搜索「${(ev.args && ev.args.query) || ''}」`
+              : `读取 ${((ev.args && ev.args.url) || '').replace(/^https?:\/\//, '').slice(0, 42)}`;
         } else if (ev.type === 'decision') {
           elTrace.classList.toggle('off', !ev.search);
           elTraceText.textContent = ev.search
@@ -417,6 +425,11 @@ async function run() {
         } else if (ev.type === 'sources') {
           sources = ev.sources || [];
           renderSrc();
+          // 多轮工具调用时这个问题会出现多次；只有在还没开始作答时才清空
+          if (!answer) elA.innerHTML = '';
+        } else if (ev.type === 'reset') {
+          // 模型刚才那段是"让我查一下"之类的过场，最终答案会重来，别留在屏幕上
+          answer = '';
           elA.innerHTML = '';
         } else if (ev.type === 'delta') {
           answer += ev.text;
@@ -427,7 +440,7 @@ async function run() {
           elTrace.classList.add('done');
           elTraceText.textContent = ev.direct
             ? `未联网 · ${(ev.tookMs / 1000).toFixed(1)}s`
-            : `已联网 · ${ev.read.ok}/${ev.read.tried} 篇正文 · ${(ev.tookMs / 1000).toFixed(1)}s`;
+            : `已联网 · ${(ev.sources || sources).length} 篇正文 · ${(ev.tookMs / 1000).toFixed(1)}s`;
           if (!ev.direct) {
             const m = document.createElement('div');
             m.className = 'meta';
@@ -479,7 +492,7 @@ ta.focus();
 const sp = new URLSearchParams(location.search);
 const pre = sp.get('q');
 const preMode = sp.get('mode');
-if (preMode && ['auto', 'always', 'never'].includes(preMode)) $('#mode').value = preMode;
+if (preMode && ['auto', 'agent', 'always', 'never'].includes(preMode)) $('#mode').value = preMode;
 const preEng = sp.get('engines');
 if (preEng && [...$('#engines').options].some((o) => o.value === preEng)) $('#engines').value = preEng;
 if (pre) { ta.value = pre; fit(); run(); }
