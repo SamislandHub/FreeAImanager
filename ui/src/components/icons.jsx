@@ -97,3 +97,27 @@ export const IconCaret = (p) => (
     <path d="M6 9l6 6 6-6" />
   </svg>
 );
+export const IconWinMin = (p) => (
+  <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1" {...p}>
+    <path d="M2 6h8" />
+  </svg>
+);
+
+export const IconWinMax = (p) => (
+  <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1" {...p}>
+    <rect x="2.5" y="2.5" width="7" height="7" />
+  </svg>
+);
+
+export const IconWinRestore = (p) => (
+  <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1" {...p}>
+    <rect x="2" y="4" width="6" height="6" />
+    <path d="M4 4V2h6v6H8" />
+  </svg>
+);
+
+export const IconWinClose = (p) => (
+  <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.1" {...p}>
+    <path d="M2.5 2.5l7 7M9.5 2.5l-7 7" />
+  </svg>
+);

@@ -163,7 +163,8 @@ function createWindow() {
     title: 'FreeAI Manager',
     icon: path.join(__dirname, '..', 'build', 'icon-256.png'),
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#0b0d12', symbolColor: '#c9d1e0', height: 48 },
+    frame: false,
+    thickFrame: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -191,10 +192,15 @@ function createWindow() {
   win.once('ready-to-show', () => {
     win.show();
     applyNativeTheme(currentTheme);
+    pushWinState();
   });
+  win.webContents.on('did-finish-load', () => pushWinState());
   // Windows 在最大化/还原/重新获得焦点时会重绘标题栏按钮区，这里跟一次，避免白带
   for (const ev of ['maximize', 'unmaximize', 'restore', 'focus']) {
-    win.on(ev, () => applyNativeTheme(currentTheme));
+    win.on(ev, () => {
+      applyNativeTheme(currentTheme);
+      pushWinState();
+    });
   }
   win.on('resize', () => {
     if (!win) return;
@@ -218,17 +224,30 @@ function applyNativeTheme(theme) {
     nativeTheme.themeSource = light ? 'light' : 'dark';
   } catch {}
   try {
-    // 高度显式给全，否则 Windows 上按钮区会按默认 30px 重绘成一条白带
-    win.setTitleBarOverlay({
-      color: light ? '#f5f6f9' : '#0b0d12',
-      symbolColor: light ? '#3a4356' : '#c9d1e0',
-      height: 48,
-    });
-  } catch {}
-  try {
-    win.setBackgroundColor(light ? '#f4f6fa' : '#0b0d12');
+    // 无边框窗口不再有系统按钮区，这里只同步背景色
+    win.setBackgroundColor(light ? '#fbfcfe' : '#0b0d12');
   } catch {}
 }
+
+// ---------- 自绘窗口按钮 ----------
+function pushWinState() {
+  if (!win || win.isDestroyed()) return;
+  try {
+    win.webContents.send('win:state', { maximized: win.isMaximized() });
+  } catch {}
+}
+
+ipcMain.on('win:min', () => {
+  if (win && !win.isDestroyed()) win.minimize();
+});
+ipcMain.on('win:max', () => {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMaximized()) win.unmaximize();
+  else win.maximize();
+});
+ipcMain.on('win:close', () => {
+  if (win && !win.isDestroyed()) win.close();
+});
 
 ipcMain.on('ui:theme', (_e, theme) => {
   currentTheme = theme === 'light' ? 'light' : 'dark';

@@ -262,7 +262,7 @@ input, select { font-family: inherit; }
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 146px 0 8px;
+  padding: 0 0 0 8px;
   border-bottom: 1px solid var(--line);
   background: var(--shell);
 }
@@ -1787,3 +1787,31 @@ html[data-theme="light"] .chat-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(15, 23, 42, 0.38);
   background-clip: content-box;
 }
+
+/* ---------------- 自绘窗口按钮 ---------------- */
+.win-ctrl {
+  display: flex;
+  align-self: stretch;
+  margin-left: 6px;
+}
+.wc-btn {
+  width: 46px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  cursor: default;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.wc-btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--txt); }
+.wc-btn:active { background: rgba(255, 255, 255, 0.12); }
+.wc-close:hover { background: #e81123; color: #fff; }
+.wc-close:active { background: #c50f1f; color: #fff; }
+html[data-theme="light"] .wc-btn { color: #5c6679; }
+html[data-theme="light"] .wc-btn:hover { background: rgba(15, 23, 42, 0.07); color: #0f172a; }
+html[data-theme="light"] .wc-btn:active { background: rgba(15, 23, 42, 0.11); }
+html[data-theme="light"] .wc-close:hover { background: #e81123; color: #fff; }
+html[data-theme="light"] .wc-close:active { background: #c50f1f; color: #fff; }

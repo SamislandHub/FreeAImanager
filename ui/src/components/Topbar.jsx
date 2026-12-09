@@ -1,6 +1,27 @@
-import { IconBack, IconForward, IconReload, IconHome, IconMoon, IconSun, IconMinus, IconPlus, IconExternal, IconMore } from './icons.jsx';
-import { CHAT_ID, NEWS_ID, BENCH_ID } from '../lib/api.js';
+import { useState, useEffect } from 'react';
+import { IconBack, IconForward, IconReload, IconHome, IconMoon, IconSun, IconMinus, IconPlus, IconExternal, IconMore, IconWinMin, IconWinMax, IconWinRestore, IconWinClose } from './icons.jsx';
+import { CHAT_ID, NEWS_ID, BENCH_ID, api } from '../lib/api.js';
 import { hostOf } from '../lib/format.js';
+
+function WinControls() {
+  const [maxed, setMaxed] = useState(false);
+  useEffect(() => {
+    api.onWinState?.((s) => setMaxed(!!(s && s.maximized)));
+  }, []);
+  return (
+    <div className="win-ctrl">
+      <button className="wc-btn" title="最小化" onClick={() => api.winMin?.()}>
+        <IconWinMin />
+      </button>
+      <button className="wc-btn" title={maxed ? '还原' : '最大化'} onClick={() => api.winMax?.()}>
+        {maxed ? <IconWinRestore /> : <IconWinMax />}
+      </button>
+      <button className="wc-btn wc-close" title="关闭" onClick={() => api.winClose?.()}>
+        <IconWinClose />
+      </button>
+    </div>
+  );
+}
 
 export default function Topbar({ activeId, service, view, chatInfo, newsCount, theme, placeholder, onCmd, onZoom, onTheme, onMore, onExternal }) {
   const virtual = activeId === CHAT_ID || activeId === NEWS_ID || activeId === BENCH_ID;
@@ -97,6 +118,7 @@ export default function Topbar({ activeId, service, view, chatInfo, newsCount, t
           <IconMore width="17" height="17" />
         </button>
       </div>
+      <WinControls />
     </header>
   );
 }
