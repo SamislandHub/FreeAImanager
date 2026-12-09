@@ -45,6 +45,7 @@ const VIRTUAL_IDS = new Set([CHAT_ID, '__news__', '__bench__']);
 const isVirtual = (id) => VIRTUAL_IDS.has(id);
 
 let win = null;
+let currentTheme = 'dark';
 /** @type {Map<string, {view: WebContentsView, lastUsed: number}>} */
 const views = new Map();
 let activeId = null;
@@ -179,14 +180,22 @@ function createWindow() {
   } else {
     win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   }
-  applyNativeTheme(config.settings.theme);
+  currentTheme = config.settings.theme === 'light' ? 'light' : 'dark';
+  applyNativeTheme(currentTheme);
   win.webContents.on('console-message', (...args) => {
     const d = args[1];
     const msg = typeof d === 'object' && d ? `${d.message} @${d.sourceId}:${d.lineNumber}` : args.slice(1).join(' ');
     L('[renderer] ' + msg);
   });
   win.webContents.on('render-process-gone', (_e, details) => L('[renderer gone] ' + JSON.stringify(details)));
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    win.show();
+    applyNativeTheme(currentTheme);
+  });
+  // Windows 在最大化/还原/重新获得焦点时会重绘标题栏按钮区，这里跟一次，避免白带
+  for (const ev of ['maximize', 'unmaximize', 'restore', 'focus']) {
+    win.on(ev, () => applyNativeTheme(currentTheme));
+  }
   win.on('resize', () => {
     if (!win) return;
     const [w, h] = win.getContentSize();
@@ -209,14 +218,22 @@ function applyNativeTheme(theme) {
     nativeTheme.themeSource = light ? 'light' : 'dark';
   } catch {}
   try {
-    win.setTitleBarOverlay({ color: light ? '#f5f6f9' : '#0b0d12', symbolColor: light ? '#3a4356' : '#c9d1e0' });
+    // 高度显式给全，否则 Windows 上按钮区会按默认 30px 重绘成一条白带
+    win.setTitleBarOverlay({
+      color: light ? '#f5f6f9' : '#0b0d12',
+      symbolColor: light ? '#3a4356' : '#c9d1e0',
+      height: 48,
+    });
   } catch {}
   try {
     win.setBackgroundColor(light ? '#f4f6fa' : '#0b0d12');
   } catch {}
 }
 
-ipcMain.on('ui:theme', (_e, theme) => applyNativeTheme(theme));
+ipcMain.on('ui:theme', (_e, theme) => {
+  currentTheme = theme === 'light' ? 'light' : 'dark';
+  applyNativeTheme(currentTheme);
+});
 
 function clampRect(rect, w, h) {
   const x = Math.max(0, Math.round(rect.x || 0));
@@ -930,7 +947,10 @@ ipcMain.handle('config:set', (_e, patch) => {
   if (patch && patch.settings) {
     const prevTheme = config.settings.theme;
     config.settings = { ...config.settings, ...patch.settings };
-    if (config.settings.theme !== prevTheme) applyNativeTheme(config.settings.theme);
+    if (config.settings.theme !== prevTheme) {
+      currentTheme = config.settings.theme === 'light' ? 'light' : 'dark';
+      applyNativeTheme(currentTheme);
+    }
   }
   saveConfig();
 
