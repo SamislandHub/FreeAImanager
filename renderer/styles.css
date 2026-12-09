@@ -11,6 +11,7 @@
   --accent-soft: rgba(91, 140, 255, 0.16);
   --danger: #f2555a;
   --radius: 10px;
+  --shell: #0b0d12;
   --sidebar-w: 264px;
 }
 
@@ -46,7 +47,7 @@ input, select { font-family: inherit; }
   flex: 0 0 var(--sidebar-w);
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, #0d1017 0%, #0a0c11 100%);
+  background: var(--shell);
   border-right: 1px solid var(--line);
   position: relative;
   transition: margin-left 0.18s ease;
@@ -263,7 +264,7 @@ input, select { font-family: inherit; }
   gap: 8px;
   padding: 0 146px 0 8px;
   border-bottom: 1px solid var(--line);
-  background: rgba(11, 13, 18, 0.92);
+  background: var(--shell);
 }
 .nav-group { display: flex; align-items: center; gap: 2px; }
 .divider { width: 1px; height: 18px; background: var(--line-strong); margin: 0 6px; }
@@ -305,7 +306,7 @@ input, select { font-family: inherit; }
   position: relative;
   flex: 1;
   min-height: 0;
-  background: #0e1117;
+  background: var(--shell);
 }
 
 .placeholder {
@@ -317,7 +318,7 @@ input, select { font-family: inherit; }
   background:
     radial-gradient(700px 380px at 50% -10%, rgba(91, 140, 255, 0.13), transparent 70%),
     radial-gradient(500px 300px at 85% 110%, rgba(139, 92, 246, 0.10), transparent 70%),
-    #0c0f15;
+    var(--shell);
   padding: 32px;
 }
 .placeholder[hidden] { display: none; }
@@ -606,7 +607,7 @@ kbd {
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: #0c0f15;
+  background: var(--shell);
 }
 .chat[hidden] { display: none; }
 
@@ -1298,7 +1299,7 @@ html[data-theme="light"] .ak-field input { background: #fff; }
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: #0c0f15;
+  background: var(--shell);
 }
 .feed[hidden], .bench[hidden] { display: none; }
 
@@ -1492,7 +1493,7 @@ html[data-theme="light"] .ak-field input { background: #fff; }
   /* 滚动容器有 20px 上内边距，抵消掉才能真正贴住顶部，不然表头会悬浮在列表中间 */
   top: -20px;
   z-index: 3;
-  background: #0c0f15;
+  background: var(--shell);
 }
 .bench-table td { padding: 9px 8px; border-bottom: 1px solid rgba(255, 255, 255, 0.045); vertical-align: middle; }
 .bench-table tr:hover td { background: rgba(255, 255, 255, 0.025); }
@@ -1548,13 +1549,14 @@ html[data-theme="light"] {
   --accent: #3b6cf0;
   --accent-soft: rgba(59, 108, 240, 0.10);
   --danger: #d7353b;
+  --shell: #fbfcfe;
   color-scheme: light;
 }
 
 /* 外壳 */
-html[data-theme="light"] .sidebar { background: linear-gradient(180deg, #ffffff 0%, #f7f8fc 100%); }
-html[data-theme="light"] .topbar { background: rgba(255, 255, 255, 0.94); }
-html[data-theme="light"] .stage { background: var(--bg-2); }
+html[data-theme="light"] .sidebar { background: var(--shell); }
+html[data-theme="light"] .topbar { background: var(--shell); }
+html[data-theme="light"] .stage { background: var(--shell); }
 html[data-theme="light"] .placeholder {
   background:
     radial-gradient(700px 380px at 50% -10%, rgba(91, 140, 255, 0.16), transparent 70%),
@@ -1678,9 +1680,9 @@ html[data-theme="light"] .cm-chip.proxy { color: #946a00; background: rgba(240, 
 /* 聊天 */
 html[data-theme="light"] .chat,
 html[data-theme="light"] .feed,
-html[data-theme="light"] .bench { background: #fbfcfe; }
+html[data-theme="light"] .bench { background: var(--shell); }
 html[data-theme="light"] .chat-bar,
-html[data-theme="light"] .feed-bar { background: #ffffff; }
+html[data-theme="light"] .feed-bar { background: var(--shell); }
 html[data-theme="light"] .chat-hero h2 { color: #1c2230; }
 html[data-theme="light"] .chat-hero p { color: #6b7488; }
 html[data-theme="light"] .chat-hero .hero-chip {
@@ -1727,7 +1729,7 @@ html[data-theme="light"] .bench-note b { color: #1c2230; }
 html[data-theme="light"] .bm-num { color: #3a4356; }
 html[data-theme="light"] .news-sum { color: #5c6679; }
 html[data-theme="light"] .news-item.read .news-title { color: #8b94a6; }
-html[data-theme="light"] .bench-table th { background: #fbfcfe; }
+html[data-theme="light"] .bench-table th { background: var(--shell); }
 html[data-theme="light"] .bench-table td { border-bottom-color: rgba(15, 23, 42, 0.06); }
 html[data-theme="light"] .feed-warn { color: #b4282c; background: rgba(242, 85, 90, 0.07); }
 html[data-theme="light"] .bm-tag.free { color: #0f8a52; background: rgba(16, 185, 129, 0.1); }
