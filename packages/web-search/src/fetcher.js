@@ -48,7 +48,8 @@ async function defaultFetch(url, opts = {}) {
  * 解出百度 / 必应那种跳转链接背后的真实地址。
  * 只发 HEAD 且不跟随跳转，读 Location；失败就保留原链接。
  */
-const REDIRECT_RE = /^https?:\/\/(?:www\.)?(?:baidu\.com\/link\?|bing\.com\/ck\/a|duckduckgo\.com\/l\/)/i;
+const REDIRECT_RE =
+  /^https?:\/\/(?:www\.)?(?:baidu\.com\/link\?|bing\.com\/ck\/a|duckduckgo\.com\/l\/|sogou\.com\/link\?)/i;
 
 function needsResolve(url) {
   return REDIRECT_RE.test(url || '');

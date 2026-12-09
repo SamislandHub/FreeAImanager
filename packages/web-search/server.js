@@ -32,9 +32,9 @@ const PORT = Number(
 const useNodeFetch = process.argv.includes('--fetch=node');
 
 const searcher = createSearcher({
-  engines: ['baidu', 'bing'],
+  engines: ['baidu', 'bing', 'sogou'],
   fetch: useNodeFetch ? undefined : createCurlFetch(),
-  timeout: 10000,
+  timeout: 12000,
   retry: 1,
 });
 
@@ -52,9 +52,12 @@ function cacheGet(key) {
 
 function cacheGetStale(key) {
   const hit = cache.get(key);
-  if (!hit || !hit.value.results.length) return null;
+  if (!hit) return null;
+  const v = hit.value;
+  const total = v.merged ? (v.results || []).length : (v.groups || []).reduce((n, g) => n + (g.count || 0), 0);
+  if (!total) return null;
   const age = Math.round((Date.now() - hit.at) / 1000);
-  return { ...hit.value, cached: true, stale: true, cacheAge: age };
+  return { ...v, cached: true, stale: true, cacheAge: age };
 }
 
 function cacheSet(key, value) {
@@ -72,7 +75,12 @@ function loadDisk() {
   try {
     const raw = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
     Object.entries(raw).forEach(([k, v]) => {
-      if (v && v.at && v.value && v.value.results && v.value.results.length) cache.set(k, v);
+      if (!v || !v.at || !v.value) return;
+      const val = v.value;
+      const total = val.merged
+        ? (val.results || []).length
+        : (val.groups || []).reduce((n, g) => n + (g.count || 0), 0);
+      if (total) cache.set(k, v);
     });
   } catch {
     /* 没缓存就空着 */
@@ -129,13 +137,15 @@ async function handleSearch(params) {
   const q = String(params.q || params.query || '').trim();
   if (!q) return { status: 400, body: { ok: false, error: '缺少参数 q' } };
 
-  const engines = String(params.engines || 'baidu,bing')
+  const engines = String(params.engines || 'baidu,bing,sogou')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const limit = Math.min(20, Math.max(1, Number(params.limit) || 8));
+  const limit = Math.min(20, Math.max(1, Number(params.limit) || 10));
+  // 默认不融合：各引擎各出各的，界面上分栏展示
+  const merge = String(params.merge || '0') === '1';
 
-  const key = `${q}|${engines.join(',')}|${limit}`;
+  const key = `${q}|${engines.join(',')}|${limit}|${merge ? 1 : 0}`;
   const cached = cacheGet(key);
   if (cached) return { status: 200, body: { ok: true, ...cached } };
 
@@ -149,12 +159,15 @@ async function handleSearch(params) {
     }
   }
 
-  const job = searcher(q, { engines, limit });
+  const job = searcher(q, { engines, limit, merge });
   inflight.set(key, job);
   try {
     const out = await job;
-    if (out.results.length) cacheSet(key, out);
-    if (out.results.length) return { status: 200, body: { ok: true, ...out } };
+    const hit = out.merged ? out.results.length : out.groups.reduce((n, g) => n + g.count, 0);
+    if (hit) {
+      cacheSet(key, out);
+      return { status: 200, body: { ok: true, ...out } };
+    }
 
     // 一条都没抓到：退回上次的旧结果，别让界面空着
     const stale = cacheGetStale(key);

@@ -3,7 +3,7 @@
 const { fuse, runEngine, normalizeUrl } = require('./aggregate');
 const { needsResolve, resolveRedirect, defaultFetch } = require('./fetcher');
 
-const BUILTIN = ['baidu', 'bing', 'duckduckgo'];
+const BUILTIN = ['baidu', 'bing', 'sogou', 'duckduckgo', 'google'];
 
 function loadBuiltin(id) {
   try {
@@ -87,21 +87,48 @@ function createSearcher(options = {}) {
     const errors = {};
     const stats = [];
     const lists = [];
+    const groups = [];
     settled.forEach((s) => {
       stats.push(s.info);
-      if (s.ok) lists.push(s.value);
-      else errors[s.engine] = s.error;
+      if (s.ok) {
+        lists.push(s.value);
+        groups.push({
+          id: s.value.engine,
+          name: (registry.get(s.value.engine) || {}).name || s.value.engine,
+          ok: true,
+          ms: s.value.ms,
+          count: s.value.items.length,
+          items: s.value.items.slice(0, limit),
+        });
+      } else {
+        errors[s.engine] = s.error;
+        groups.push({
+          id: s.engine,
+          name: (registry.get(s.engine) || {}).name || s.engine,
+          ok: false,
+          ms: s.info.ms,
+          count: 0,
+          error: s.error,
+          items: [],
+        });
+      }
     });
 
-    let results = fuse(lists, { k: opts.rrfK || options.rrfK || 60, limit });
+    // merge === false：不融合，只按引擎分栏返回原始列表
+    const merge = opts.merge !== false && options.merge !== false;
 
-    // 百度的结果链接是 baidu.com/link?url=… 形式，解出真实地址，
-    // 否则模型拿到的引用全是跳转壳。只处理前几条，控制额外耗时。
+    let results = merge ? fuse(lists, { k: opts.rrfK || options.rrfK || 60, limit }) : [];
+
+    const JUNK = /^https?:\/\/(?:[a-z0-9-]+\.)*(?:baidu|bing|sogou|duckduckgo|google)\.[a-z.]+\/(?:s|search|web|sogou)\?/i;
+
+    // 跳转链接（baidu.com/link、sogou.com/link）解成真实地址，
+    // 否则模型拿到的引用全是壳。只处理前几条，控制额外耗时。
     const doResolve = opts.resolve !== undefined ? opts.resolve : options.resolve !== false;
     if (doResolve) {
       const fetchImpl = engineOpts.fetch || defaultFetch;
-      const targets = results.filter((r) => needsResolve(r.url)).slice(0, 10);
-      const CONC = 5;
+      const all = merge ? results : groups.flatMap((g) => g.items);
+      const targets = all.filter((r) => needsResolve(r.url)).slice(0, 12);
+      const CONC = 6;
       for (let i = 0; i < targets.length; i += CONC) {
         const batch = targets.slice(i, i + CONC);
         await Promise.all(
@@ -118,15 +145,21 @@ function createSearcher(options = {}) {
     }
 
     // 站内聚合页（百度的「最新相关信息」、百度学术聚合页等）对模型没价值，过滤掉
-    results = results.filter(
-      (r) => !/^https?:\/\/(?:[a-z0-9-]+\.)*(?:baidu|bing|sogou|duckduckgo|google)\.[a-z.]+\/(?:s|search|web)\?/i.test(r.url)
-    );
+    results = results.filter((r) => !JUNK.test(r.url));
     results.forEach((r, i) => (r.rank = i + 1));
+
+    groups.forEach((g) => {
+      g.items = g.items.filter((r) => !JUNK.test(r.url));
+      g.items.forEach((r, i) => (r.rank = i + 1));
+      g.count = g.items.length;
+    });
 
     return {
       query: q,
       tookMs: Date.now() - t0,
+      merged: merge,
       results,
+      groups,
       errors,
       stats,
       engines: lists.map((l) => ({ id: l.engine, count: l.items.length, ms: l.ms })),

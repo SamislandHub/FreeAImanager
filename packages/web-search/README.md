@@ -13,10 +13,17 @@
 参考实现：
 - **SearXNG**：引擎契约是 `build_url` + `parse`，结果统一成 `{title, url, content}` 再合并。
   本包的插件接口照这个思路定的。
-- **OpenSERP**：输出带 `engine` / `rank` 字段，本包 `results[].engines` 同义。
-- 合并排序用 **RRF（Reciprocal Rank Fusion）**，不是简单拼接——跨引擎重复命中的
-  条目得分翻倍，等于免费拿到了"多引擎共识"这个信号（实测里新浪财经那条就是
-  `baidu+bing` 双命中，score 0.0315 明显高于单引擎的 0.0164）。
+- **OpenSERP**：输出带 `engine` / `rank` 字段，本包 `groups[].items` 同义。
+- 合并排序用 **RRF（Reciprocal Rank Fusion）**，但**默认关闭**：多引擎默认各出各的、
+  分栏展示，需要合并视图时传 `merge: 1`。原因很实际——融合会去重，10+10 条可能
+  只剩 6 条，而用户往往想看到每个引擎的完整列表。
+
+## 两种用法的区别
+
+| 模式 | 返回 | 用途 |
+| --- | --- | --- |
+| 默认（`merge: 0`） | `groups: [{id, name, ok, ms, items}]`，每引擎各自最多 `limit` 条 | 界面分栏展示，条数不被去重削减 |
+| 融合（`merge: 1`） | `results` 按 RRF 排序，`groups` 也在 | 塞给模型做上下文，跨引擎共识排前面 |
 
 ## 两种用法
 
@@ -48,21 +55,24 @@ node packages/web-search/server.js --port=8080
 接口：
 
 ```
-GET  /api/search?q=关键词&engines=baidu,bing&limit=8
-POST /api/search   { "q": "关键词", "engines": ["baidu","bing"], "limit": 8 }
+GET  /api/search?q=关键词&engines=baidu,bing,sogou&limit=10&merge=0
+POST /api/search   { "q": "关键词", "engines": ["baidu","bing"], "limit": 10, "merge": 0 }
 GET  /api/engines
 GET  /health
 ```
 
-返回：
+返回（`merge=0`，默认）：
 
 ```js
 {
-  ok: true,
-  query, tookMs, cached?,
-  results: [{ rank, title, url, normUrl, snippet, engines: ['baidu','bing'], score }],
-  stats:   [{ id: 'baidu', ok: true, count: 9, ms: 1527 }],   // 每个引擎的成败与耗时
-  errors:  { duckduckgo: 'timeout' }
+  ok: true, query, tookMs, merged: false, cached?,
+  groups: [
+    { id: 'bing', name: '必应', ok: true, ms: 535, count: 10,
+      items: [{ rank, title, url, snippet }] },
+    { id: 'sogou', name: '搜狗', ok: false, count: 0,
+      error: '被搜狗反爬拦截（需要验证码）', items: [] }
+  ],
+  stats, errors
 }
 ```
 
@@ -121,12 +131,15 @@ const search = createSearcher({
 });
 ```
 
-内置三个，都在 `src/engines/`：
+内置五个，都在 `src/engines/`：
 
 - **baidu.js** — `div.result.c-container` 切块，`h3 > a` 取标题，`.c-abstract` 取摘要；
-  检测到 `seccaptcha` / `wappass` 验证页时**抛错而不是返回空**，让上层知道是被拦了
-- **bing.js** — `li.b_algo` 切块，`h2 > a` 取标题，`.b_caption` 取摘要
-- **duckduckgo.js** — HTML 版端点，`a.result__a` 的 `uddg=` 参数要解出真实地址
+  检测到 `seccaptcha` / `wappass` 验证页时**抛错而不是返回空**
+- **bing.js** — `li.b_algo` 切块，`h2 > a` 取标题，`.b_caption` 取摘要（最稳的一个）
+- **sogou.js** — `div.reactResult|vrwrap` 切块，`h3` 取标题，`<a>` 在 h3 外层所以取块内第一个链接；
+  链接是 `/link?url=…` 相对路径，需要拼域名再解析
+- **google.js** — `div.g|MjjYud` 切块，需代理（`needsProxy: true`）
+- **duckduckgo.js** — HTML 版端点，`a.result__a` 的 `uddg=` 参数要解出真实地址，需代理
 
 ## 选项
 
@@ -160,10 +173,19 @@ const search = createSearcher({
 
 | 查询 | 引擎 | 结果 | 耗时 |
 | --- | --- | --- | --- |
-| 英伟达 最新股价 | 百度 9 + 必应 10 | 8 条 | 2.7s |
-| 上证指数 今日 | 百度 8 + 必应 10 | 8 条（含 1 条双命中） | 1.7s |
-| 大模型 最新进展 | 百度 9 + 必应 10 | 8 条 | 2.1s |
-| 量子计算 最新进展 | 百度被验证拦截 + 必应 10 | 8 条 | 3.1s |
+| 量子计算 最新进展 | 必应 10 条 + 百度 4 条 + 搜狗被拦 | 14 条 | 2.4s |
+| 量子计算 最新进展 | 百度 9 + 必应 10 + 搜狗 7（三者同时可用时） | 26 条 | 4.2s |
+| 上证指数 今日 | 百度 8 + 必应 10 | 18 条 | 1.7s |
+| 大模型 最新进展 | 百度 9 + 必应 10 | 19 条 | 2.1s |
+
+引擎可用性（本机 IP，一天内测了几十次之后的状态）：
+
+| 引擎 | 稳定性 | 备注 |
+| --- | --- | --- |
+| 必应 | ★★★★ | 软限流，空 body 后几十秒恢复，UA 轮换能兜住 |
+| 百度 | ★★ | 频繁 302 到 `seccaptcha` 人机验证；验证期间只吐几条结果 |
+| 搜狗 | ★★ | 首次可用，之后持续返回 4KB 验证页，Cookie 预热也过不去 |
+| Google / DDG | — | 国内直连超时，必须代理 |
 
 ## 目录
 
@@ -172,12 +194,12 @@ packages/web-search/
 ├── index.js              入口，导出 createSearcher
 ├── server.js             HTTP 服务（零依赖）+ 缓存 + 演示页路由
 ├── src/
-│   ├── index.js          createSearcher 实现
+│   ├── index.js          createSearcher 实现（groups 分栏 / RRF 融合两条路径）
 │   ├── aggregate.js      RRF 融合 / URL 归一化 / 引擎执行器
 │   ├── fetcher.js        原生 fetch、跳转解析
 │   ├── fetcher-curl.js   curl 抓取器（UA 轮换 + 空响应重试）
 │   ├── html.js           微型 HTML 工具（无 cheerio）
-│   └── engines/          baidu.js / bing.js / duckduckgo.js
+│   └── engines/          baidu / bing / sogou / google / duckduckgo
 ├── demo/index.html       演示页
 └── test/run.js           命令行实测：node test/run.js "关键词" baidu,bing
 ```

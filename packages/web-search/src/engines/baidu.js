@@ -30,11 +30,15 @@ module.exports = {
     const blocks = splitBlocks(html, /<div[^>]+class="[^"]*\bresult\b[^"]*\bc-container\b/gi);
     const out = [];
     for (const block of blocks) {
+      // 推广位：百度会给广告块加 ec-tuiguang / ad 标记，标题往往是「…报告附下载」
+      if (/ec-tuiguang|ec_ad|推广链接|商业推广/.test(block)) continue;
+
       const a = /<h3[^>]*>[\s\S]*?<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i.exec(block);
       if (!a) continue;
       const href = a[1].replace(/&amp;/g, '&');
       const title = cleanTitle(text(a[2]));
       if (!title || !/^https?:\/\//i.test(href)) continue;
+      if (/报告附下载|附下载|立即下载|免费下载|pdf下载/i.test(title)) continue;
 
       let snippet = '';
       const abs = /<div[^>]+class="[^"]*(?:c-abstract|content-right)[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block);

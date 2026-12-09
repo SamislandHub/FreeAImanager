@@ -3,12 +3,11 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>web-search-kit · 多引擎聚合搜索</title>
+<title>web-search-kit · 多引擎搜索</title>
 <style>
   :root {
     --bg: #0b0d12;
     --panel: #12151c;
-    --panel-2: #161a23;
     --line: rgba(255, 255, 255, 0.08);
     --line-strong: rgba(255, 255, 255, 0.14);
     --text: #e7eaf0;
@@ -16,23 +15,23 @@
     --muted-2: #616a7d;
     --accent: #4f7cff;
     --accent-soft: rgba(79, 124, 255, 0.14);
-    --ok: #38c172;
-    --bad: #f0605d;
     --baidu: #4f7cff;
     --bing: #38c172;
-    --duckduckgo: #f0913f;
+    --sogou: #f0913f;
+    --duckduckgo: #de5833;
+    --google: #4a90e2;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
+  html, body { margin: 0; }
   body {
     background: radial-gradient(1200px 600px at 50% -10%, #17203a 0%, var(--bg) 55%) no-repeat, var(--bg);
     color: var(--text);
     font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  .wrap { max-width: 860px; margin: 0 auto; padding: 40px 24px 80px; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 40px 24px 100px; }
 
-  header { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+  header { display: flex; align-items: center; gap: 12px; }
   .logo {
     width: 34px; height: 34px; border-radius: 10px; flex: none;
     background: linear-gradient(140deg, #4f7cff, #7b5cff);
@@ -77,51 +76,53 @@
   .chip:hover { border-color: var(--line-strong); color: var(--text); }
   .chip.on { color: var(--text); border-color: rgba(79, 124, 255, 0.5); background: var(--accent-soft); }
   .chip .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .chip.proxy::after { content: "代理"; font-size: 10px; color: var(--muted-2); margin-left: 5px; }
 
   .statline {
-    display: none; align-items: center; gap: 14px; flex-wrap: wrap;
-    margin: 20px 2px 10px; color: var(--muted-2); font-size: 12.5px;
+    display: none; align-items: center; gap: 12px; flex-wrap: wrap;
+    margin: 22px 2px 4px; color: var(--muted-2); font-size: 12.5px;
   }
   .statline.show { display: flex; }
-  .estat { display: inline-flex; align-items: center; gap: 6px; }
-  .estat b { color: var(--muted); font-weight: 500; }
-  .estat .dot { width: 6px; height: 6px; border-radius: 50%; }
+  .statline b { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
   .sep { width: 1px; height: 10px; background: var(--line-strong); display: inline-block; }
 
-  .list { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+  /* 引擎分区 */
+  .group { margin-top: 26px; }
+  .ghead {
+    display: flex; align-items: center; gap: 9px;
+    padding: 0 2px 9px; border-bottom: 1px solid var(--line); margin-bottom: 6px;
+  }
+  .gbar { width: 3px; height: 15px; border-radius: 2px; flex: none; }
+  .gname { font-size: 13.5px; font-weight: 600; letter-spacing: 0.2px; }
+  .gcount { font-size: 12px; color: var(--muted-2); font-variant-numeric: tabular-nums; }
+  .gfail {
+    font-size: 12px; color: #f0605d; background: rgba(240, 96, 93, 0.1);
+    border: 1px solid rgba(240, 96, 93, 0.22); border-radius: 7px;
+    padding: 5px 10px; margin: 4px 0 2px;
+  }
 
-  .item { display: flex; gap: 14px; padding: 14px 12px; border-radius: 12px; transition: background 0.12s; }
+  .item { display: flex; gap: 12px; padding: 11px 10px; border-radius: 10px; transition: background 0.12s; }
   .item:hover { background: var(--panel); }
-  .rank { flex: none; width: 18px; text-align: right; color: var(--muted-2); font-size: 12px; padding-top: 4px; font-variant-numeric: tabular-nums; }
+  .rank { flex: none; width: 16px; text-align: right; color: #3f4757; font-size: 12px; padding-top: 3px; font-variant-numeric: tabular-nums; }
   .fav {
-    flex: none; width: 30px; height: 30px; border-radius: 9px; margin-top: 1px;
-    display: grid; place-items: center; font-size: 13px; font-weight: 600; color: #fff;
-    letter-spacing: 0.5px;
+    flex: none; width: 26px; height: 26px; border-radius: 8px; margin-top: 1px;
+    display: grid; place-items: center; font-size: 12px; font-weight: 600; color: #fff;
   }
   .body { min-width: 0; flex: 1; }
-  .title { color: #c9d6ff; text-decoration: none; font-size: 15px; display: inline-block; line-height: 1.45; }
+  .title { color: #cdd9ff; text-decoration: none; font-size: 14.5px; display: inline-block; line-height: 1.45; }
   .title:hover { text-decoration: underline; text-underline-offset: 3px; }
-  .meta { display: flex; align-items: center; gap: 8px; margin: 3px 0 4px; flex-wrap: wrap; }
-  .host { color: var(--muted-2); font-size: 12px; }
-  .tag {
-    font-size: 11px; padding: 1px 7px; border-radius: 5px; line-height: 1.6;
-    background: rgba(255, 255, 255, 0.06); color: var(--muted);
-  }
-  .tag.badu { color: var(--baidu); background: rgba(79, 124, 255, 0.12); }
-  .tag.bing { color: var(--bing); background: rgba(56, 193, 114, 0.12); }
-  .tag.duckduckgo { color: var(--duckduckgo); background: rgba(240, 145, 63, 0.12); }
-  .score { font-size: 11px; color: var(--muted-2); font-variant-numeric: tabular-nums; }
-  .snippet { color: var(--muted); font-size: 13px; line-height: 1.62; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .host { color: var(--muted-2); font-size: 11.5px; margin-top: 1px; }
+  .snippet { color: var(--muted); font-size: 12.8px; line-height: 1.6; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .snippet:empty { display: none; }
 
-  .empty { text-align: center; color: var(--muted-2); padding: 60px 0; font-size: 13px; }
+  .empty { text-align: center; color: var(--muted-2); padding: 56px 0; font-size: 13px; }
   .empty b { display: block; color: var(--muted); font-size: 14px; font-weight: 500; margin-bottom: 6px; }
 
-  .sk { display: flex; gap: 14px; padding: 14px 12px; }
+  .sk { display: flex; gap: 12px; padding: 11px 10px; }
   .sk .b { background: linear-gradient(90deg, #151922 25%, #1c2230 37%, #151922 63%); background-size: 400% 100%; animation: sh 1.2s infinite; border-radius: 6px; }
-  .sk .fav { animation: sh 1.2s infinite; }
   @keyframes sh { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 
-  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #2a1a1c; color: #ffb4b2; border: 1px solid rgba(240, 96, 93, 0.35); padding: 9px 16px; border-radius: 10px; font-size: 12.5px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #2a1a1c; color: #ffb4b2; border: 1px solid rgba(240, 96, 93, 0.35); padding: 9px 16px; border-radius: 10px; font-size: 12.5px; opacity: 0; pointer-events: none; transition: opacity 0.2s; max-width: 84vw; }
   .toast.show { opacity: 1; }
 </style>
 </head>
@@ -135,7 +136,7 @@
     </div>
     <div>
       <h1>web-search-kit</h1>
-      <div class="sub">多引擎聚合搜索 · 抓页面解析 · 不依赖任何搜索 API</div>
+      <div class="sub">多引擎并行搜索 · 各引擎独立出结果 · 不依赖任何搜索 API</div>
     </div>
   </header>
 
@@ -147,16 +148,18 @@
     <button class="go" id="go">搜索</button>
   </div>
 
-  <div class="filters">
+  <div class="filters" id="filters">
     <span>引擎</span>
     <div class="chip on" data-id="baidu"><i class="dot" style="background:var(--baidu)"></i>百度</div>
     <div class="chip on" data-id="bing"><i class="dot" style="background:var(--bing)"></i>必应</div>
-    <div class="chip" data-id="duckduckgo" title="国内直连不通，需要代理"><i class="dot" style="background:var(--duckduckgo)"></i>DuckDuckGo</div>
+    <div class="chip on" data-id="sogou"><i class="dot" style="background:var(--sogou)"></i>搜狗</div>
+    <div class="chip proxy" data-id="google"><i class="dot" style="background:var(--google)"></i>Google</div>
+    <div class="chip proxy" data-id="duckduckgo"><i class="dot" style="background:var(--duckduckgo)"></i>DuckDuckGo</div>
   </div>
 
   <div class="statline" id="statline"></div>
-  <div class="list" id="list">
-    <div class="empty"><b>准备好了</b>试试「英伟达 最新股价」或「2026年12月 美联储 议息会议」</div>
+  <div id="list">
+    <div class="empty"><b>准备好了</b>试试「量子计算 最新进展」「英伟达 最新股价」</div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -169,91 +172,92 @@ const qEl = $('#q');
 const goEl = $('#go');
 const toastEl = $('#toast');
 
-const NAME = { baidu: '百度', bing: '必应', duckduckgo: 'DuckDuckGo' };
-const COLOR = { baidu: '#4f7cff', bing: '#38c172', duckduckgo: '#f0913f' };
-const HUES = [212, 152, 32, 268, 190, 340, 8, 128];
+const NAME = { baidu: '百度', bing: '必应', sogou: '搜狗', duckduckgo: 'DuckDuckGo', google: 'Google' };
+const COLOR = { baidu: '#4f7cff', bing: '#38c172', sogou: '#f0913f', duckduckgo: '#de5833', google: '#4a90e2' };
 
 function hueOf(str) {
   let h = 0;
   for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) % 360;
   return h;
 }
-function initial(host) {
-  const h = host.replace(/^www\./, '');
-  return (h[0] || '?').toUpperCase();
-}
-function hostOf(u) {
-  try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; }
-}
-function esc(s) {
-  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
+function hostOf(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } }
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function toast(msg) {
   toastEl.textContent = msg;
   toastEl.classList.add('show');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => toastEl.classList.remove('show'), 3200);
+  toast._t = setTimeout(() => toastEl.classList.remove('show'), 4000);
 }
 
-// 引擎勾选
-document.querySelectorAll('.chip').forEach((chip) => {
-  chip.addEventListener('click', () => chip.classList.toggle('on'));
-});
+document.querySelectorAll('.chip').forEach((chip) => chip.addEventListener('click', () => chip.classList.toggle('on')));
 function pickedEngines() {
   const ids = [...document.querySelectorAll('.chip.on')].map((c) => c.dataset.id);
-  return ids.length ? ids : ['baidu', 'bing'];
+  return ids.length ? ids : ['baidu', 'bing', 'sogou'];
 }
 
 function skeleton() {
   listEl.innerHTML = Array.from({ length: 4 }).map(() => `
     <div class="sk">
-      <div class="b" style="width:18px;height:12px;margin-top:6px"></div>
-      <div class="fav b" style="width:30px;height:30px;border-radius:9px"></div>
+      <div class="b" style="width:16px;height:12px;margin-top:5px"></div>
+      <div class="b" style="width:26px;height:26px;border-radius:8px"></div>
       <div style="flex:1">
-        <div class="b" style="width:62%;height:14px;margin-bottom:8px"></div>
-        <div class="b" style="width:30%;height:11px;margin-bottom:8px"></div>
+        <div class="b" style="width:58%;height:14px;margin-bottom:8px"></div>
+        <div class="b" style="width:26%;height:11px;margin-bottom:8px"></div>
         <div class="b" style="width:92%;height:11px"></div>
       </div>
     </div>`).join('');
 }
 
-function renderStats(data) {
-  const parts = [`<span class="estat">总耗时 <b>${data.tookMs}ms</b></span>`];
-  (data.stats || data.engines || []).forEach((s) => {
-    const ok = s.ok !== false;
-    const c = ok ? COLOR[s.id] || '#38c172' : '#f0605d';
-    const txt = ok ? `${s.count} 条` : '被拦/失败';
-    const ms = s.ms != null ? ` · ${s.ms}ms` : '';
-    parts.push(`<span class="estat"><i class="dot" style="background:${c}"></i><b>${NAME[s.id] || s.id}</b> ${txt}${ms}</span>`);
-  });
-  parts.push(`<span class="estat">共 <b>${data.results.length}</b> 条${data.cached ? ' · 缓存' : ''}</span>`);
-  statEl.innerHTML = parts.join('<i class="sep"></i>');
-  statEl.classList.add('show');
+function itemHtml(r) {
+  const host = hostOf(r.url);
+  return `
+  <div class="item">
+    <div class="rank">${r.rank}</div>
+    <div class="fav" style="background:hsl(${hueOf(host)} 52% 42%)">${esc((host[0] || '?').toUpperCase())}</div>
+    <div class="body">
+      <a class="title" href="${esc(r.url)}" target="_blank" rel="noreferrer noopener">${esc(r.title)}</a>
+      <div class="host">${esc(host)}</div>
+      <div class="snippet">${r.snippet ? esc(r.snippet) : ''}</div>
+    </div>
+  </div>`;
 }
 
-function renderResults(data) {
-  if (!data.results.length) {
-    listEl.innerHTML = `<div class="empty"><b>这个引擎组没抓到结果</b>可能是触发了安全验证，换个查询或稍后再试</div>`;
+function render(data) {
+  const groups = data.groups || [];
+  const total = groups.reduce((n, g) => n + g.count, 0);
+  const okCount = groups.filter((g) => g.ok && g.count).length;
+
+  statEl.innerHTML = [
+    `总耗时 <b>${data.tookMs}ms</b>`,
+    `<b>${okCount}</b> 个引擎出结果`,
+    `共 <b>${total}</b> 条${data.cached ? ' · 缓存' : ''}`,
+  ].join('<i class="sep"></i>');
+  statEl.classList.add('show');
+
+  if (!groups.length) {
+    listEl.innerHTML = `<div class="empty"><b>没有引擎返回</b>检查一下服务是否正常</div>`;
     return;
   }
-  listEl.innerHTML = data.results.map((r) => {
-    const host = hostOf(r.url);
-    const hue = hueOf(host);
-    return `
-    <div class="item">
-      <div class="rank">${r.rank}</div>
-      <div class="fav" style="background:hsl(${hue} 55% 42%)">${esc(initial(host))}</div>
-      <div class="body">
-        <a class="title" href="${esc(r.url)}" target="_blank" rel="noreferrer noopener">${esc(r.title)}</a>
-        <div class="meta">
-          <span class="host">${esc(host)}</span>
-          ${r.engines.map((e) => `<span class="tag ${e}">${NAME[e] || e}</span>`).join('')}
-          <span class="score">score ${r.score.toFixed(4)}</span>
-        </div>
-        ${r.snippet ? `<div class="snippet">${esc(r.snippet)}</div>` : ''}
-      </div>
-    </div>`;
+
+  listEl.innerHTML = groups.map((g) => {
+    const color = COLOR[g.id] || '#8b93a6';
+    const head = `
+      <div class="ghead">
+        <i class="gbar" style="background:${color}"></i>
+        <span class="gname">${NAME[g.id] || g.name}</span>
+        <span class="gcount">${g.ok ? `${g.count} 条` : '失败'} · ${g.ms}ms</span>
+      </div>`;
+    if (!g.ok || !g.items.length) {
+      const msg = g.ok ? '这个引擎没有返回结果' : (g.error || '请求失败');
+      return `<div class="group">${head}<div class="gfail">${esc(msg)}</div></div>`;
+    }
+    return `<div class="group">${head}${g.items.map(itemHtml).join('')}</div>`;
   }).join('');
+
+  const failed = groups.filter((g) => !g.ok);
+  if (failed.length && failed.length < groups.length) {
+    toast(`${failed.map((f) => NAME[f.id] || f.id).join('、')} 没抓到：${failed[0].error}`);
+  }
 }
 
 async function doSearch() {
@@ -263,17 +267,12 @@ async function doSearch() {
   goEl.textContent = '搜索中';
   statEl.classList.remove('show');
   skeleton();
-  const t0 = performance.now();
   try {
     const engines = pickedEngines().join(',');
-    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&engines=${engines}&limit=8`);
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&engines=${engines}&limit=10`);
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || '搜索失败');
-    data.tookMs = data.tookMs || Math.round(performance.now() - t0);
-    renderStats(data);
-    renderResults(data);
-    const failed = Object.keys(data.errors || {});
-    if (failed.length) toast(`${failed.map((f) => NAME[f] || f).join('、')} 没抓到结果：${Object.values(data.errors)[0]}`);
+    render(data);
   } catch (err) {
     listEl.innerHTML = `<div class="empty"><b>请求失败</b>${esc(err.message)}</div>`;
     toast(err.message);
@@ -287,7 +286,6 @@ goEl.addEventListener('click', doSearch);
 qEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
 qEl.focus();
 
-// 支持 /?q=关键词 直接出结果，方便分享和截图
 const preset = new URLSearchParams(location.search).get('q');
 if (preset) { qEl.value = preset; doSearch(); }
 </script>
