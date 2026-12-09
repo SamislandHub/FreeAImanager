@@ -70,9 +70,24 @@ src/websearch.js  搜索引擎 AI 摘要抓取（隐藏窗口读页面卡片）
 src/kernel.js     内置代理内核（mihomo）的下载与进程管理
 src/backup.js     登录数据打包导出 / 导入
 src/preload.js    渲染进程安全桥
-renderer/         侧边栏与工具栏界面（原生 HTML/CSS/JS，无框架）
+ui/               界面源码（Vite + React 19），构建产物在 ui/dist
+renderer/         旧版原生界面（无构建步骤），保留作为回退
 build/            应用图标（icon-source.png 源图、icon-256/512.png、icon.ico）
 ```
+
+## 前端（Vite + React）
+
+界面已从「原生 HTML/CSS/JS」迁到 Vite + React 19，样式仍复用 `renderer/styles.css`，类名不变。
+
+```
+npm run build:ui    # 构建 ui/dist（改完 React 代码后必跑）
+npm run dev         # 启动应用，优先加载 ui/dist
+npm run dev:ui      # 起 Vite 开发服务器（localhost:5273，带热更新）
+```
+
+- 开发时想用热更新：先 `npm run dev:ui`，再以 `FAI_UI=dev` 启动 Electron，窗口会加载 `http://localhost:5273/`。
+- 主进程通过自定义协议 `app://ui/index.html` 加载构建产物——`file://` 下 ESM 脚本会被 CORS 拦，所以没直接 `loadFile`。
+- 没有 `ui/dist` 时自动回落到旧版 `renderer/index.html`，随时可以对比。
 
 ## 图标
 

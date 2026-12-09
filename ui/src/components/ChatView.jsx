@@ -1,0 +1,354 @@
+import { useEffect, useRef, useState, memo } from 'react';
+import { IconSend, IconStop, IconCaret } from './icons.jsx';
+import { api, availableProviders, providerGroups, CHAT_ID, LOGIN_LABEL } from '../lib/api.js';
+import { mdToHtml, escapeHtml } from '../lib/md.js';
+import { toast } from '../lib/toast.js';
+
+const MSG_KEY = 'fai.chat.messages';
+const PROV_KEY = 'fai.chat.provider';
+
+const Message = memo(function Message({ m, providerName }) {
+  if (m.role === 'user') {
+    return (
+      <div className="msg user">
+        <div className="body">
+          <div className="md" dangerouslySetInnerHTML={{ __html: escapeHtml(m.content).replace(/\n/g, '<br>') }} />
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="msg assistant">
+      <div className="avatar">AI</div>
+      <div className="body">
+        <div className="who">{providerName || 'AI'}</div>
+        <div className="md" dangerouslySetInnerHTML={{ __html: mdToHtml(m.content) }} />
+      </div>
+    </div>
+  );
+});
+
+export default function ChatView({ hidden, providers, providerId, setProviderId, model, setModel, onOpenKeys, onInfo }) {
+  const [messages, setMessages] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem(MSG_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [acc, setAcc] = useState('');
+  const [streaming, setStreaming] = useState(false);
+  const [stateText, setStateText] = useState('');
+  const [err, setErr] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+
+  const scrollRef = useRef(null);
+  const inputRef = useRef(null);
+  const pickerRef = useRef(null);
+  const reqRef = useRef(null);
+  const accRef = useRef('');
+
+  const list = availableProviders(providers);
+  const current = list.find((p) => p.id === providerId) || list[0] || null;
+  const groups = providerGroups(providers).filter((g) => g.items.length);
+  const flat = groups.flatMap((g) => g.items);
+
+  useEffect(() => {
+    onInfo?.(current);
+  }, [current?.id, current?.name, model, providers]);
+
+  // 未配置 Key / 失配时自动回退到第一个可用来源
+  useEffect(() => {
+    if (current && current.id !== providerId) {
+      setProviderId(current.id);
+      try {
+        localStorage.setItem(PROV_KEY, current.id);
+      } catch {}
+    }
+  }, [current?.id, providerId]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages.length, acc]);
+
+  useEffect(() => {
+    api.onChatEvent?.((d) => {
+      if (!d || d.reqId !== reqRef.current) return;
+
+      if (d.type === 'delta') {
+        accRef.current += d.text;
+        setAcc(accRef.current);
+        return;
+      }
+      if (d.type === 'replace') {
+        accRef.current = d.text;
+        setAcc(accRef.current);
+        return;
+      }
+      if (d.type === 'status') {
+        setStateText(d.message || '');
+        setErr(false);
+        return;
+      }
+      if (d.type === 'error') {
+        accRef.current += `${accRef.current ? '\n\n' : ''}> ⚠️ ${d.message}`;
+        setAcc(accRef.current);
+        setStateText('请求失败');
+        setErr(true);
+      }
+      finish();
+    });
+  }, []);
+
+  const finish = () => {
+    const text = accRef.current;
+    if (text) {
+      setMessages((prev) => {
+        const next = [...prev, { role: 'assistant', content: text }];
+        try {
+          localStorage.setItem(MSG_KEY, JSON.stringify(next.slice(-80)));
+        } catch {}
+        return next;
+      });
+    }
+    accRef.current = '';
+    setAcc('');
+    setStreaming(false);
+    reqRef.current = null;
+  };
+
+  const send = () => {
+    if (streaming) return;
+    const text = (inputRef.current?.value || '').trim();
+    if (!text) return;
+    const provider = current;
+    if (!provider) return toast('还没有可用的供应商');
+    if (!provider.hasKey) {
+      toast('先配置 API Key');
+      return onOpenKeys();
+    }
+
+    const input = inputRef.current;
+    input.value = '';
+    input.style.height = 'auto';
+
+    const next = [...messages, { role: 'user', content: text }];
+    setMessages(next);
+    try {
+      localStorage.setItem(MSG_KEY, JSON.stringify(next.slice(-80)));
+    } catch {}
+
+    accRef.current = '';
+    setAcc('');
+    setStreaming(true);
+    setStateText('生成中…');
+    setErr(false);
+    const reqId = 'r' + Date.now() + Math.random().toString(36).slice(2, 6);
+    reqRef.current = reqId;
+
+    if (provider.search) {
+      api.searchWeb({ reqId, query: text, engine: provider.search });
+      return;
+    }
+    api.chatSend({
+      reqId,
+      providerId: provider.id,
+      model: (model || '').trim() || provider.model,
+      messages: next.map((m) => ({ role: m.role, content: m.content })),
+    });
+  };
+
+  const stop = () => {
+    if (reqRef.current) api.chatStop(reqRef.current);
+  };
+
+  const choose = (id) => {
+    setProviderId(id);
+    try {
+      localStorage.setItem(PROV_KEY, id);
+    } catch {}
+    setMenuOpen(false);
+  };
+
+  // 菜单键盘操作
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setActiveIdx((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + flat.length) % Math.max(1, flat.length));
+        return;
+      }
+      if (e.key === 'Enter') {
+        const p = flat[activeIdx];
+        if (p) {
+          e.preventDefault();
+          choose(p.id);
+        }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [menuOpen, activeIdx, flat.length]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDoc = (e) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target)) setMenuOpen(false);
+    };
+    document.addEventListener('click', onDoc);
+    return () => document.removeEventListener('click', onDoc);
+  }, [menuOpen]);
+
+  const noMessages = messages.length === 0 && !streaming;
+
+  return (
+    <div className="chat" id="chatView" hidden={hidden}>
+      <div className="chat-bar">
+        <div className={'chat-picker' + (menuOpen ? ' open' : '')} ref={pickerRef}>
+          <button
+            type="button"
+            className="chat-select"
+            aria-haspopup="listbox"
+            aria-expanded={menuOpen}
+            title={current ? (current.search ? `${current.name} · 读搜索结果页${current.proxyNote ? ' · 走代理' : ''}` : `${current.name} · ${current.model}`) : '选择对话来源'}
+            onClick={(e) => {
+              e.stopPropagation();
+              setMenuOpen((v) => !v);
+              setActiveIdx(Math.max(0, flat.findIndex((p) => p.id === current?.id)));
+            }}
+          >
+            <span className="cs-text">{current ? current.name : '加载中'}</span>
+            <IconCaret />
+          </button>
+
+          {menuOpen && (
+            <div className="chat-menu" role="listbox">
+              {groups.map((g) => (
+                <div key={g.title}>
+                  <div className="cm-group">{g.title}</div>
+                  {g.items.map((p) => {
+                    const on = p.id === current?.id;
+                    const idx = flat.findIndex((x) => x.id === p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        role="option"
+                        aria-selected={on}
+                        className={'cm-item' + (on ? ' on' : '') + (idx === activeIdx ? ' active' : '')}
+                        onClick={() => choose(p.id)}
+                      >
+                        <span className="cm-name">{p.name}</span>
+                        {g.kind === 'search' && <span className={'cm-chip' + (p.proxyNote ? ' proxy' : '')}>{p.proxyNote ? '走代理' : '网页'}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <input
+          className="chat-model"
+          placeholder={current?.search ? (current.proxyNote ? '由搜索结果页决定 · 走代理' : '由搜索结果页决定') : '模型 ID'}
+          spellCheck={false}
+          value={current?.search ? '' : model}
+          disabled={!!current?.search}
+          onChange={(e) => setModel(e.target.value)}
+        />
+        <span className={'chat-state' + (err ? ' err' : '')}>{stateText}</span>
+        <div className="grow" />
+        <button
+          className="btn"
+          onClick={() => {
+            if (streaming) return toast('先停止当前回复');
+            setMessages([]);
+            try {
+              localStorage.setItem(MSG_KEY, '[]');
+            } catch {}
+            toast('已开始新对话');
+          }}
+        >
+          新对话
+        </button>
+        <button className="btn" onClick={onOpenKeys}>
+          API 密钥
+        </button>
+      </div>
+
+      <div className="chat-scroll" ref={scrollRef}>
+        <div className="chat-inner">
+          {noMessages && (
+            <div className="chat-hero">
+              <div className="hero-mark">✦</div>
+              {current && current.hasKey ? (
+                <>
+                  <h2>{current.name}</h2>
+                  <div className="hero-chip">{current.model || '默认模型'}</div>
+                  <button className="hero-btn" onClick={() => inputRef.current?.focus()}>
+                    在下面输入框开始提问
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h2>直接调 API，不打开网页</h2>
+                  <p>硅基流动、百炼、方舟、千帆、智谱、魔搭，一个 Key 就开聊。</p>
+                  <button className="hero-btn" onClick={onOpenKeys}>
+                    配置 API 密钥
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
+          {messages.map((m, i) => (
+            <Message key={i} m={m} providerName={current?.name} />
+          ))}
+
+          {streaming && (
+            <div className="msg assistant">
+              <div className="avatar">AI</div>
+              <div className="body">
+                <div className="who">{current?.name || 'AI'}</div>
+                <div className="md" dangerouslySetInnerHTML={{ __html: (acc ? mdToHtml(acc) : '') + '<span class="cursor"></span>' }} />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="composer">
+        <div className="composer-box">
+          <textarea
+            ref={inputRef}
+            rows={1}
+            placeholder="给模型发消息 · Enter 发送，Shift+Enter 换行"
+            spellCheck={false}
+            onInput={(e) => {
+              const el = e.currentTarget;
+              el.style.height = 'auto';
+              el.style.height = Math.min(200, el.scrollHeight) + 'px';
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+          />
+          <button className={'send-btn' + (streaming ? ' stop' : '')} title={streaming ? '停止' : '发送'} aria-label={streaming ? '停止' : '发送'} onClick={() => (streaming ? stop() : send())}>
+            {streaming ? <IconStop /> : <IconSend />}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -22,10 +22,16 @@
   "scripts": {
     "start": "electron .",
     "dev": "\"%LOCALAPPDATA%\\FreeAI-Manager\\runtime\\electron.exe\" .",
-    "dist": "electron-builder --win --x64"
+    "dist": "electron-builder --win --x64",
+    "dev:ui": "vite --config ui/vite.config.js",
+    "build:ui": "vite build --config ui/vite.config.js"
   },
   "devDependencies": {
-    "electron": "^45.5.0"
+    "@vitejs/plugin-react": "^5.2.0",
+    "electron": "^45.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^7.3.8"
   },
   "build": {
     "appId": "com.freeai.manager",
@@ -33,6 +39,7 @@
     "files": [
       "src/**/*",
       "renderer/**/*",
+      "ui/dist/**/*",
       "assets/**/*",
       "package.json"
     ],

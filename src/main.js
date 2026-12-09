@@ -1,5 +1,6 @@
-const { app, BrowserWindow, WebContentsView, ipcMain, shell, Menu, session, clipboard, safeStorage, net, dialog, nativeTheme } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, shell, Menu, session, clipboard, safeStorage, net, dialog, nativeTheme, protocol } = require('electron');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
@@ -173,7 +174,14 @@ function createWindow() {
     },
   });
 
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  // 渲染层：优先 React（ui/dist），没有构建产物时回落到旧版原生界面
+  if (process.env.FAI_UI === 'dev') {
+    win.loadURL('http://localhost:5273/');
+  } else if (UI_READY) {
+    win.loadURL('app://ui/index.html');
+  } else {
+    win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  }
   applyNativeTheme(config.settings.theme);
   win.webContents.on('console-message', (...args) => {
     const d = args[1];
@@ -1637,6 +1645,11 @@ ipcMain.handle('shell:open', (_e, url) => {
 });
 
 // ---------- 生命周期 ----------
+// React 前端通过自定义协议加载，否则 file:// 下 ESM 脚本会被 CORS 拦
+const UI_DIR = path.join(__dirname, '..', 'ui', 'dist');
+const UI_READY = fs.existsSync(path.join(UI_DIR, 'index.html'));
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -1651,6 +1664,17 @@ if (!gotLock) {
   app.whenReady().then(() => {
     // 任务栏/开始菜单按这个 ID 归类，图标和通知才认得是同一个应用
     if (process.platform === 'win32') app.setAppUserModelId('com.freeai.manager');
+
+    // app://ui/… → ui/dist 下的静态文件
+    if (UI_READY) {
+      protocol.handle('app', (req) => {
+        const { pathname } = new URL(req.url);
+        const filePath = path.join(UI_DIR, decodeURIComponent(pathname === '/' ? '/index.html' : pathname));
+        if (!filePath.startsWith(UI_DIR)) return new Response('forbidden', { status: 403 });
+        return net.fetch(pathToFileURL(filePath).toString());
+      });
+    }
+
     Menu.setApplicationMenu(null);
     applyPendingRestore();
     loadConfig();
