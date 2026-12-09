@@ -881,13 +881,14 @@ kbd {
 .composer-row { position: relative; display: flex; }
 .composer textarea { padding-left: 48px; }
 .attach-btn {
-  position: absolute; left: 8px; bottom: 8px; width: 30px; height: 30px; padding: 0;
+  position: absolute; left: 6px; bottom: 6px; width: 30px; height: 30px; padding: 0;
   display: grid; place-items: center;
-  border-radius: 9px; border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.045); color: var(--muted);
-  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  border-radius: 50%; border: 0;
+  background: transparent; color: var(--muted);
+  transition: color 0.15s, background 0.15s;
 }
-.attach-btn:hover { color: var(--txt); background: rgba(255, 255, 255, 0.09); border-color: var(--line-strong); }
+.attach-btn:hover { color: var(--txt); background: rgba(255, 255, 255, 0.07); }
+.attach-btn:active { background: rgba(255, 255, 255, 0.11); }
 .attach-btn[disabled] { opacity: 0.45; pointer-events: none; }
 .composer-thumbs { display: flex; gap: 8px; padding: 0 0 8px 2px; flex-wrap: wrap; }
 .composer-thumbs .thumb {
@@ -909,7 +910,8 @@ kbd {
 }
 .msg.user .msg-imgs { justify-content: flex-end; }
 
-html[data-theme="light"] .attach-btn { background: rgba(15, 23, 42, 0.04); }
+html[data-theme="light"] .attach-btn { color: #7b8698; }
+html[data-theme="light"] .attach-btn:hover { color: #1c2230; background: rgba(15, 23, 42, 0.06); }
 html[data-theme="light"] .composer-thumbs .thumb { background: #eef2f8; }
 
 .item.special { margin-bottom: 4px; }
