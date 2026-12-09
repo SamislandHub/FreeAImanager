@@ -951,9 +951,35 @@ ipcMain.handle('config:set', (_e, patch) => {
   return { ok: true, touched };
 });
 
+ipcMain.handle('provider:add', (_e, input) => {
+  const p = input || {};
+  const name = String(p.name || '').trim();
+  const baseUrl = String(p.baseUrl || '').trim();
+  if (!name) return { ok: false, error: '名称必填' };
+  if (!/^https?:\/\//i.test(baseUrl)) return { ok: false, error: 'Base URL 要以 http(s):// 开头' };
+  let id = String(p.id || '').trim();
+  if (!id || config.providers.some((x) => x.id === id)) id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  const item = { id, name, baseUrl, model: String(p.model || '').trim(), key: encryptKey(String(p.key || '').trim()) };
+  config.providers.push(item);
+  saveConfig();
+  return { ok: true, provider: { id: item.id, name: item.name, baseUrl: item.baseUrl, model: item.model, hasKey: !!item.key } };
+});
+
+ipcMain.handle('provider:remove', (_e, id) => {
+  const before = config.providers.length;
+  config.providers = config.providers.filter((x) => x.id !== id);
+  if (config.providers.length === before) return { ok: false, error: '找不到该供应商' };
+  chatAborts.forEach((c, k) => {
+    if (k.startsWith(id + ':')) { try { c.abort(); } catch {} }
+  });
+  saveConfig();
+  return { ok: true };
+});
+
 ipcMain.handle('provider:update', (_e, patch) => {
   const p = config.providers.find((x) => x.id === patch.id);
   if (!p) return { ok: false };
+  if (typeof patch.name === 'string' && patch.name.trim()) p.name = patch.name.trim();
   if (typeof patch.baseUrl === 'string' && patch.baseUrl.trim()) p.baseUrl = patch.baseUrl.trim();
   if (typeof patch.model === 'string') p.model = patch.model.trim();
   saveConfig();

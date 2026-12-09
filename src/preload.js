@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('fai', {
   serviceMenu: (id) => ipcRenderer.send('menu:service', id),
   openExternal: (url) => ipcRenderer.invoke('shell:open', url),
   updateProvider: (patch) => ipcRenderer.invoke('provider:update', patch),
+  addProvider: (payload) => ipcRenderer.invoke('provider:add', payload),
+  removeProvider: (id) => ipcRenderer.invoke('provider:remove', id),
   setProviderKey: (id, key) => ipcRenderer.invoke('provider:key', { id, key }),
   chatSend: (payload) => ipcRenderer.send('chat:send', payload),
   chatStop: (reqId) => ipcRenderer.send('chat:stop', reqId),
