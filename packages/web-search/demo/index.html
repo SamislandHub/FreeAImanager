@@ -133,6 +133,9 @@
     flex:none;width:17px;height:17px;border-radius:5px;background:#f0f2f6;color:#6b7280;
     font:600 10px/17px var(--mono);text-align:center;margin-top:3px;
   }
+  .src-n.s{background:var(--brand-soft);color:var(--brand)}
+  .src-item.digest{background:#fbfcff;border:1px dashed #dfe6f8}
+  .src-item.digest:hover{background:#f5f8ff}
   .src-item:hover .src-n{background:#dfe5f0;color:var(--ink-2)}
   .src-t{font-size:13px;line-height:1.5;color:var(--ink-2)}
   .src-t em{display:block;font-style:normal;font-size:11px;color:var(--ink-3);margin-top:2px;font-family:var(--mono)}
@@ -247,7 +250,7 @@ function md(text) {
   const inline = (s) =>
     s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
      .replace(/`([^`]+)`/g, '<code>$1</code>')
-     .replace(/\[(\d{1,2})\]/g, '<span class="cite" data-n="$1">$1</span>');
+     .replace(/\[(S|\d{1,2})\]/g, '<span class="cite" data-n="$1">$1</span>');
 
   while (i < lines.length) {
     const line = lines[i];
@@ -330,8 +333,16 @@ async function run() {
   const renderSrc = () => {
     if (!sources.length) return;
     elSrc.hidden = false;
-    elSrc.innerHTML = `<div class="src-h"><b>${sources.length} 篇来源</b><span>· 点击打开原文</span></div>` +
-      sources.map((s) => `
+    const digest = sources.filter((s) => s.index === 'S');
+    const pages = sources.filter((s) => s.index !== 'S');
+    elSrc.innerHTML =
+      `<div class="src-h"><b>${pages.length} 篇原文${digest.length ? ' + 1 份引擎摘要' : ''}</b><span>· 点击打开原文</span></div>` +
+      digest.map((s) => `
+        <div class="src-item digest">
+          <span class="src-n s">S</span>
+          <span class="src-t">${esc(s.title)}<em>引擎整合生成 · ${s.chars} 字 · 只用来看结构，具体数字以原文为准</em></span>
+        </div>`).join('') +
+      pages.map((s) => `
         <a class="src-item" data-n="${s.index}" href="${s.url}" target="_blank" rel="noreferrer">
           <span class="src-n">${s.index}</span>
           <span class="src-t">${esc(s.title || '未命名')}<em>${esc(s.site || '')} · ${s.chars} 字${s.truncated ? ' · 已截断' : ''}</em></span>
@@ -366,6 +377,7 @@ async function run() {
         if (ev.type === 'stage') {
           if (ev.stage === 'search') elTraceText.textContent = '正在搜索 ' + (ev.engines || []).join(' / ');
           if (ev.stage === 'read') elTraceText.textContent = '抓到 ' + ev.total + ' 条，正在读正文…';
+          if (ev.stage === 'summary') elTraceText.textContent = `已拿到引擎 AI 摘要 ${ev.chars} 字，正在读正文…`;
           if (ev.stage === 'answer') elTraceText.textContent = '正在生成回答…';
         } else if (ev.type === 'sources') {
           sources = ev.sources || [];

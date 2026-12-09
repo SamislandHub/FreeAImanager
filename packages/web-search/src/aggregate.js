@@ -124,7 +124,25 @@ async function runOnce(engine, query, opts) {
     const html = typeof res === 'string' ? res : res && res.html;
     if (!html) throw new Error('没有拿到页面内容');
     const items = engine.parse(html, { query, finalUrl: (res && res.finalUrl) || req.url }) || [];
-    return { engine: engine.id, weight: engine.weight == null ? 1 : engine.weight, items, ms: Date.now() - t0 };
+
+    // 引擎自带的摘要卡（百度的 AI 摘要 / 必应的 Copilot 卡）。
+    // 拿不到就当没有，绝不能因为它失败而让整个引擎失败。
+    let summary = null;
+    if (typeof engine.parseSummary === 'function' && opts.summary !== false) {
+      try {
+        summary = engine.parseSummary(html, { query });
+      } catch {
+        summary = null;
+      }
+    }
+
+    return {
+      engine: engine.id,
+      weight: engine.weight == null ? 1 : engine.weight,
+      items,
+      summary,
+      ms: Date.now() - t0,
+    };
   } finally {
     clearTimeout(timer);
   }

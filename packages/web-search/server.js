@@ -324,16 +324,24 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
-        const ctx = buildContext(picked, { budget, perDoc });
+        // 引擎自带的摘要卡（百度 AI 摘要 / 必应 Copilot）。多引擎都有时取最长的那份。
+        const withSummary = (found.groups || []).filter((g) => g.summary && g.summary.text);
+        withSummary.sort((a, b) => b.summary.chars - a.summary.chars);
+        const summaryGroup = withSummary[0] || null;
+        const summary = summaryGroup ? summaryGroup.summary : null;
+        if (summary) sse({ type: 'stage', stage: 'summary', kind: summary.kinds, chars: summary.chars });
+
+        const ctx = buildContext(picked, {
+          budget,
+          perDoc,
+          summary,
+          summaryLabel: summaryGroup ? `${summaryGroup.name} AI 摘要` : undefined,
+          summarySite: summaryGroup ? summaryGroup.name : '',
+        });
         sse({
           type: 'sources',
-          sources: ctx.used.map((s, i) => ({
-            ...s,
-            site: (picked[i] && picked[i].finalUrl ? picked[i].finalUrl : s.url || '')
-              .replace(/^https?:\/\//, '')
-              .split('/')[0]
-              .replace(/^www\./, ''),
-          })),
+          sources: ctx.used,
+          summary: summary ? { chars: summary.chars, kinds: summary.kinds } : null,
           read: { ok: picked.length, tried: candidates.length },
         });
         sse({ type: 'stage', stage: 'answer' });
@@ -421,7 +429,11 @@ const server = http.createServer(async (req, res) => {
         { fetch: curlFetch, concurrency: 5, max: Math.min(10, topN * 3), want: topN, timeout: 10000 }
       );
       const picked = docs.slice(0, topN);
-      const ctx = buildContext(picked, { budget, perDoc });
+      const summary = (found.groups || [])
+        .map((g) => g.summary)
+        .filter((s) => s && s.text)
+        .sort((a, b) => b.chars - a.chars)[0] || null;
+      const ctx = buildContext(picked, { budget, perDoc, summary, summaryLabel: '搜索引擎 AI 摘要' });
       const prompt = buildPrompt(q, ctx, { today: new Date().toISOString().slice(0, 10) });
 
       return send(res, 200, {

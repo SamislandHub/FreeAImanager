@@ -126,6 +126,8 @@ function createSearcher(options = {}) {
           ms: value.ms,
           count: items.length,
           items: items.slice(0, limit),
+          // 引擎自带的摘要卡（百度 AI 摘要），没有就是 null
+          summary: value.summary || null,
         });
       } else {
         errors[s.engine] = s.error;
