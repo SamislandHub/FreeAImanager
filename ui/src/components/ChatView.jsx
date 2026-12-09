@@ -413,7 +413,7 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
           )}
           <div className="composer-row">
             <button className="attach-btn" title="添加图片（也可以直接粘贴或拖进来）" onClick={() => fileRef.current?.click()} disabled={imgBusy}>
-              <IconPlus width="18" height="18" strokeWidth="1.7" />
+              <IconPlus width="17" height="17" strokeWidth="1.9" />
             </button>
             <textarea
               ref={inputRef}
