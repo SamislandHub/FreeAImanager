@@ -34,7 +34,7 @@ function persistMessages(list) {
   } catch {}
 }
 
-const Message = memo(function Message({ m, providerName }) {
+const Message = memo(function Message({ m, providerName, modelName }) {
   if (m.role === 'user') {
     return (
       <div className="msg user">
@@ -57,7 +57,10 @@ const Message = memo(function Message({ m, providerName }) {
     <div className="msg assistant">
       <div className="avatar">AI</div>
       <div className="body">
-        <div className="who">{providerName || 'AI'}</div>
+        <div className="who">
+          {providerName || 'AI'}
+          {modelName ? <span className="who-model">{modelName}</span> : null}
+        </div>
         <Suspense fallback={<MdFallback text={m.content} />}>
           <Markdown text={m.content} />
         </Suspense>
@@ -89,6 +92,8 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
   const fileRef = useRef(null);
   const reqRef = useRef(null);
   const accRef = useRef('');
+  const srcRef = useRef(null);
+  const [srcLive, setSrcLive] = useState(null);
 
   const list = availableProviders(providers);
   const current = list.find((p) => p.id === providerId) || list[0] || null;
@@ -147,7 +152,7 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
     const text = accRef.current;
     if (text) {
       setMessages((prev) => {
-        const next = [...prev, { role: 'assistant', content: text }];
+        const next = [...prev, { role: 'assistant', content: text, src: srcRef.current }];
         persistMessages(next);
         return next;
       });
@@ -155,6 +160,7 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
     accRef.current = '';
     setAcc('');
     setStreaming(false);
+    setSrcLive(null);
     reqRef.current = null;
   };
 
@@ -197,6 +203,12 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
     const next = [...messages, payload];
     setMessages(next);
     persistMessages(next);
+
+    // 记住这条回答是谁给的，历史消息不能跟着当前下拉走
+    srcRef.current = provider.search
+      ? { name: provider.name, model: '' }
+      : { name: provider.name, model: (model || '').trim() || provider.model || '' };
+    setSrcLive(srcRef.current);
 
     accRef.current = '';
     setAcc('');
@@ -366,14 +378,17 @@ export default function ChatView({ hidden, providers, providerId, setProviderId,
           )}
 
           {messages.map((m, i) => (
-            <Message key={i} m={m} providerName={current?.name} />
+            <Message key={i} m={m} providerName={(m.src && m.src.name) || 'AI'} modelName={m.src && m.src.model} />
           ))}
 
           {streaming && (
             <div className="msg assistant">
               <div className="avatar">AI</div>
               <div className="body">
-                <div className="who">{current?.name || 'AI'}</div>
+                <div className="who">
+                  {(srcLive && srcLive.name) || 'AI'}
+                  {srcLive && srcLive.model ? <span className="who-model">{srcLive.model}</span> : null}
+                </div>
                 {acc ? (
                   <Suspense fallback={<MdFallback text={acc} />}>
                     <Markdown text={acc} streaming />

@@ -1823,3 +1823,9 @@ html[data-theme="light"] .wc-close:active { background: #c50f1f; color: #fff; }
   font-size: 11.5px;
   color: var(--muted-2);
 }
+.who-model {
+  margin-left: 7px;
+  font-weight: 400;
+  font-size: 10.5px;
+  color: var(--muted-2);
+}
