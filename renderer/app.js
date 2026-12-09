@@ -1278,7 +1278,7 @@ function bindChat() {
 }
 
 function currentProvider() {
-  const list = chatProviders();
+  const list = availableProviders();
   return list.find((p) => p.id === chat.providerId) || list[0] || null;
 }
 
@@ -1289,15 +1289,21 @@ const SEARCH_PROVIDERS = [
   { id: 'search:google', name: 'Google AI 概览', model: '—', hasKey: true, search: 'google', proxyNote: true },
 ];
 
+// 全部来源（含没配 Key 的），只用于按 id 反查
 function chatProviders() {
   return (state.providers || []).concat(SEARCH_PROVIDERS);
 }
 
-// 下拉里的分组：AI 问答在上，API 供应商在下
+// 真正能用的来源：三家摘要 + 已经配好 Key 的 API 供应商
+function availableProviders() {
+  return SEARCH_PROVIDERS.concat((state.providers || []).filter((p) => p.hasKey));
+}
+
+// 下拉里的分组：AI 问答在上，API 供应商在下（没配 Key 的不出现）
 function providerGroups() {
   return [
     { title: 'AI 问答 · 读搜索结果页', kind: 'search', items: SEARCH_PROVIDERS },
-    { title: 'API 供应商', kind: 'api', items: state.providers || [] },
+    { title: 'API 供应商', kind: 'api', items: (state.providers || []).filter((p) => p.hasKey) },
   ];
 }
 
@@ -1310,13 +1316,14 @@ function applyProviderUi(p) {
   $('#chatProviderLabel').textContent = p.name;
   $('#chatProviderBtn').title = p.search
     ? `${p.name} · 读搜索结果页${p.proxyNote ? ' · 走代理' : ''}`
-    : `${p.name} · ${p.hasKey ? '已配置 Key' : '未配置 Key'}`;
+    : `${p.name} · ${p.model}`;
 }
 
 function renderProviderSelect() {
-  const list = chatProviders();
+  const list = availableProviders();
   if (!chat.providerId || !list.some((p) => p.id === chat.providerId)) {
     chat.providerId = (list[0] || {}).id;
+    if (chat.providerId) localStorage.setItem('fai.chat.provider', chat.providerId);
   }
 
   $('#chatProviderMenu').innerHTML = providerGroups()
@@ -1328,7 +1335,7 @@ function renderProviderSelect() {
             const on = p.id === chat.providerId;
             const tag = g.kind === 'search'
               ? `<span class="cm-chip${p.proxyNote ? ' proxy' : ''}">${p.proxyNote ? '走代理' : '网页'}</span>`
-              : `<span class="cm-dot${p.hasKey ? ' ok' : ''}"></span><span class="cm-note">${p.hasKey ? '已配置' : '未配置'}</span>`;
+              : '';
             return `<button type="button" class="cm-item${on ? ' on' : ''}" role="option" aria-selected="${on}" data-id="${p.id}">
               <span class="cm-name">${escapeHtml(p.name)}</span>${tag}
             </button>`;
