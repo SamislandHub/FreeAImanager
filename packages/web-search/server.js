@@ -24,10 +24,38 @@ const { createSearcher } = require('./index');
 const { createCurlFetch } = require('./src/fetcher-curl');
 const { read, readMany } = require('./src/reader');
 const { buildContext, buildPrompt } = require('./src/context');
+const { createLLM } = require('./src/llm');
+const { blocksOf, score } = require('./src/relevance');
+const { rankCandidates, tierOf } = require('./src/rank');
 
 const PORT = Number(
   (process.argv.find((a) => a.startsWith('--port=')) || '').split('=')[1] || process.env.PORT || 7711
 );
+
+/* ---------- 模型配置 ----------
+ * 优先环境变量，其次包内的 config.local.json（不进仓库），最后回落默认值。
+ * 这个 key 只在服务端用，前端永远拿不到。 */
+function loadAskConfig() {
+  const cfg = { baseUrl: '', apiKey: '', model: '' };
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.local.json'), 'utf8'));
+    Object.assign(cfg, {
+      baseUrl: raw.baseUrl || '',
+      apiKey: raw.apiKey || '',
+      model: raw.model || '',
+    });
+  } catch {
+    /* 没有配置文件就走环境变量 */
+  }
+  return {
+    baseUrl: process.env.ASK_BASE_URL || cfg.baseUrl,
+    apiKey: process.env.ASK_API_KEY || cfg.apiKey,
+    model: process.env.ASK_MODEL || cfg.model,
+  };
+}
+
+const askCfg = loadAskConfig();
+const llm = createLLM(askCfg);
 
 // 默认用系统 curl 抓：undici 的 TLS 指纹会被必应识别，直接回空 body。
 // 加 --fetch=node 可切回原生 fetch 对比。
@@ -200,6 +228,152 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, engines: searcher.engines() });
     }
 
+    // 前端需要知道用的是什么模型（不含 key）
+    if (p === '/api/config') {
+      return send(res, 200, {
+        ok: true,
+        model: llm.model || null,
+        llmReady: llm.ready(),
+      });
+    }
+
+    // 搜索 → 抓正文 → 打包 → 调模型 → 流式吐答案
+    if (p === '/api/ask') {
+      const params =
+        req.method === 'POST' ? await readBody(req) : Object.fromEntries(url.searchParams.entries());
+      const q = String(params.q || params.question || '').trim();
+      if (!q) return send(res, 400, { ok: false, error: '缺少参数 q' });
+      if (!llm.ready()) {
+        return send(res, 503, { ok: false, error: '模型未配置：请在 config.local.json 或环境变量里填 baseUrl/apiKey/model' });
+      }
+
+      const engines = String(params.engines || 'bing')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const budget = Math.min(40000, Math.max(2000, Number(params.budget) || 9000));
+      const perDoc = Math.min(8000, Math.max(500, Number(params.perDoc) || 2200));
+      const topN = Math.min(8, Math.max(1, Number(params.top) || 3));
+
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'Access-Control-Allow-Origin': '*',
+        'X-Accel-Buffering': 'no',
+      });
+      const sse = (obj) => {
+        try {
+          res.write(`data: ${JSON.stringify(obj)}\n\n`);
+        } catch {
+          /* 客户端断开 */
+        }
+      };
+
+      const t0 = Date.now();
+      try {
+        sse({ type: 'stage', stage: 'search', engines });
+
+        const found = await searcher(q, { engines, limit: 10 });
+        const groups = (found.groups || []).map((g) => ({
+          id: g.id,
+          name: g.name,
+          ok: g.ok,
+          count: g.count,
+          error: g.error,
+        }));
+        // 相关性过了不代表值得读：同等相关时权威来源优先，别让自媒体洗稿文排前面
+        let candidates = rankCandidates(
+          (found.groups || []).filter((g) => g.ok).flatMap((g) => g.items),
+          q
+        ).slice(0, topN * 3);
+
+        // 相关性全灭就是没搜到真东西。曾经这里会关掉校验再搜一次"捡漏"，
+// 结果必然捡回一批「九_百度百科」这种降级结果喂给模型——宁可直说没搜到。
+        if (!candidates.length) {
+          const why = (found.groups || [])
+            .map((g) => `${g.name}${g.ok ? ` ${g.count} 条` : '（' + (g.error || '失败') + '）'}`)
+            .join('，');
+          sse({ type: 'error', error: `没有搜到与问题相关的结果（${why}）。换个引擎或换个说法再试。` });
+          res.end();
+          return;
+        }
+
+        if (!candidates.length) {
+          sse({ type: 'error', error: '所有引擎都没返回可用结果' });
+          res.end();
+          return;
+        }
+        sse({ type: 'stage', stage: 'read', total: candidates.length, groups });
+
+        const { docs, failed } = await readMany(
+          candidates.map((c) => ({ url: c.url, title: c.title })),
+          { fetch: curlFetch, concurrency: 5, max: Math.min(10, topN * 3), want: topN, timeout: 10000 }
+        );
+        const picked = docs.slice(0, topN).map((d) => {
+          const host = String(d.finalUrl || d.url || '')
+            .replace(/^https?:\/\//, '')
+            .split('/')[0]
+            .replace(/^www\./, '');
+          return { ...d, site: host, tier: tierOf(d.finalUrl || d.url) };
+        });
+
+        if (!picked.length) {
+          sse({ type: 'error', error: `抓不到正文（尝试 ${candidates.length} 篇，全部被反爬或正文过短）` });
+          res.end();
+          return;
+        }
+
+        const ctx = buildContext(picked, { budget, perDoc });
+        sse({
+          type: 'sources',
+          sources: ctx.used.map((s, i) => ({
+            ...s,
+            site: (picked[i] && picked[i].finalUrl ? picked[i].finalUrl : s.url || '')
+              .replace(/^https?:\/\//, '')
+              .split('/')[0]
+              .replace(/^www\./, ''),
+          })),
+          read: { ok: picked.length, tried: candidates.length },
+        });
+        sse({ type: 'stage', stage: 'answer' });
+
+        const prompt = buildPrompt(q, ctx, { today: new Date().toISOString().slice(0, 10) });
+        let chars = 0;
+        for await (const c of llm.stream(
+          [
+            { role: 'system', content: '你是搜索助手。只用给定的资料回答，不许编造。' },
+            { role: 'user', content: prompt },
+          ],
+          { maxTokens: 1400, thinking: false }
+        )) {
+          if (c.type === 'delta') {
+            chars += c.text.length;
+            sse({ type: 'delta', text: c.text });
+          } else if (c.type === 'reasoning') {
+            sse({ type: 'reasoning' });
+          }
+        }
+
+        sse({
+          type: 'done',
+          tookMs: Date.now() - t0,
+          chars,
+          read: { ok: picked.length, tried: candidates.length, failed },
+        });
+        res.end();
+        return;
+      } catch (err) {
+        sse({ type: 'error', error: (err && err.message) || String(err) });
+        try {
+          res.end();
+        } catch {
+          /* 已断开 */
+        }
+        return;
+      }
+    }
+
     if (p === '/api/search') {
       const params =
         req.method === 'POST' ? await readBody(req) : Object.fromEntries(url.searchParams.entries());
@@ -244,7 +418,7 @@ const server = http.createServer(async (req, res) => {
       // 多读几篇备选：百度百科、知乎这类站经常反爬，抓不到就顺延下一篇
       const { docs, failed } = await readMany(
         candidates.map((c) => ({ url: c.url, title: c.title })),
-        { fetch: curlFetch, concurrency: 3, max: Math.min(10, topN * 3), timeout: 15000 }
+        { fetch: curlFetch, concurrency: 5, max: Math.min(10, topN * 3), want: topN, timeout: 10000 }
       );
       const picked = docs.slice(0, topN);
       const ctx = buildContext(picked, { budget, perDoc });

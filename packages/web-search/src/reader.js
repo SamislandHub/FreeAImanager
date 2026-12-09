@@ -45,33 +45,57 @@ async function read(url, options = {}) {
 
 /**
  * 并发读多篇，失败的静默跳过（搜索场景下个别页面挂掉不该阻塞整体）。
+ *
+ * 用滑动窗口而不是分批 Promise.all：一批 3 篇里有 2 篇要等 10 秒超时，
+ * 第二批也得等这一批完才发车，实际耗时 = 批数 × 超时。
+ * 改成「谁先结束谁补位」，并且成功数够 want 立刻返回，不等剩下的。
+ *
  * @returns {Promise<{docs: Array, failed: Array}>}
  */
 async function readMany(urls, options = {}) {
-  const limit = options.concurrency || 4;
+  const conc = options.concurrency || 5;
+  const want = options.want || 0; // 成功抓够这么多篇就不再开新的
   const list = urls.slice(0, options.max || 6);
   const docs = [];
   const failed = [];
 
-  for (let i = 0; i < list.length; i += limit) {
-    const batch = list.slice(i, i + limit);
-    const settled = await Promise.all(
-      batch.map((u) =>
-        read(typeof u === 'string' ? u : u.url, {
-          ...options,
-          title: typeof u === 'string' ? undefined : u.title,
-        })
-          .then((d) => ({ ok: true, d }))
-          .catch((err) => ({ ok: false, url: typeof u === 'string' ? u : u.url, error: err.message }))
-      )
-    );
-    settled.forEach((s) => {
-      if (s.ok) docs.push(s.d);
-      else failed.push({ url: s.url, error: s.error });
-    });
-  }
+  if (!list.length) return { docs, failed };
 
-  return { docs, failed };
+  return new Promise((resolve) => {
+    let idx = 0;
+    let running = 0;
+    let done = false;
+
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve({ docs, failed });
+    };
+
+    const pump = () => {
+      if (done) return;
+      if (want && docs.length >= want) return finish();
+      if (idx >= list.length) {
+        if (running === 0) finish();
+        return;
+      }
+      const u = list[idx];
+      idx += 1;
+      running += 1;
+      const target = typeof u === 'string' ? u : u.url;
+      read(target, { ...options, title: typeof u === 'string' ? undefined : u.title })
+        .then((d) => docs.push(d))
+        .catch((err) => failed.push({ url: target, error: err.message }))
+        .then(() => {
+          running -= 1;
+          if (want && docs.length >= want) return finish();
+          if (idx >= list.length && running === 0) return finish();
+          pump();
+        });
+    };
+
+    for (let i = 0; i < Math.min(conc, list.length); i += 1) pump();
+  });
 }
 
 module.exports = { read, readMany };

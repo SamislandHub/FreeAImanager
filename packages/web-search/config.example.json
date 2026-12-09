@@ -1,0 +1,5 @@
+{
+  "baseUrl": "https://maas.qianwenaiapi.com/compatible-mode/v1",
+  "apiKey": "在这里填你的 key",
+  "model": "qwen4-35b-a3b"
+}

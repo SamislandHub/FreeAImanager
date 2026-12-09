@@ -7,77 +7,90 @@
  * 实测请求 `九章四号 量子计算`，必应直接返回一屏「九（汉语文字）_百度百科」，
  * 状态 200、结构完整、解析得出 10 条——如果不校验，这 10 条会被当成资料喂给模型。
  *
- * 所以这里做一道兜底：查询分词后，结果标题/摘要必须命中足够比例的关键词，
- * 否则判定为「引擎降级」，整批丢掉并让调用方重试。
+ * 分词用 2-gram 而不是空格切分：中文查询经常整个句子没有空格
+ * （"九章四号量子计算原型机有什么突破"），按空格切会得到一整个 17 字的"词"，
+ * 于是所有结果都命中 0 个词，被误判成引擎降级。
+ * 2-gram 之后按「块内命中率」评分，长查询和短查询都能得到合理分数。
  */
 
-const STOP = new Set([
-  '最新',
-  '进展',
-  '什么',
-  '怎么',
-  '如何',
-  '哪些',
-  '今天',
-  '今日',
-  '现在',
-  '目前',
-  'the',
-  'and',
-  'for',
-  'news',
-  '最新消息',
-]);
+/** 疑问词、虚词：不参与匹配，切掉后剩下的才是实体 */
+const CUT =
+  /(有什么|是什么|是啥|怎么样|怎么|如何|哪些|哪个|为什么|多少|是否|能不能|可不可以|有没有|介绍一下|介绍|一下|最新|进展|消息|新闻|情况|相关|关于)/g;
 
-/** 把查询切成有意义的词：中文按停用词/标点切，英文按单词 */
-function tokens(query) {
-  const q = String(query || '')
+function norm(s) {
+  return String(s || '')
     .toLowerCase()
-    .replace(/[，。、；：？！,.;:?!"'“”‘’()（）\[\]【】]/g, ' ')
+    .replace(/[，。、；：？！,.;:?!"'“”‘’（）()\[\]【】《》…—\-_/|]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!q) return [];
-
-  let parts = q.split(' ');
-  // 没有空格的中文长句：按停用词位置粗切
-  if (parts.length === 1 && q.length > 6) {
-    parts = q.split(/(?:最新|进展|怎么样|如何|是什么|有哪些)/).filter(Boolean);
-  }
-
-  return parts
-    .map((p) => p.trim())
-    .filter((p) => p.length >= 2 && !STOP.has(p));
 }
 
-/** 一条结果命中多少个词（子串命中即可，容忍「量子计算机」含「量子计算」） */
-function hitCount(item, toks) {
-  const hay = `${item.title || ''} ${item.snippet || ''}`.toLowerCase();
-  let n = 0;
-  for (const t of toks) if (hay.includes(t)) n += 1;
-  return n;
+/** 一个词块切成用于匹配的最小单位：英文整词，中文 2-gram */
+function grams(word) {
+  const s = String(word || '');
+  if (!s) return [];
+  if (/^[\x00-\x7f]+$/.test(s)) return s.length >= 2 ? [s] : [];
+  if (s.length < 2) return [];
+  if (s.length === 2) return [s];
+  const out = [];
+  for (let i = 0; i + 2 <= s.length; i += 1) out.push(s.slice(i, i + 2));
+  return out;
+}
+
+/** 把查询拆成若干「块」，每块再拆成 gram */
+function blocksOf(query) {
+  const q = norm(query).replace(CUT, ' ');
+  return norm(q)
+    .split(' ')
+    .filter((b) => b.length >= 2)
+    .map((b) => ({ block: b, grams: grams(b) }))
+    .filter((b) => b.grams.length);
+}
+
+/**
+ * 一条结果的相关度：0~1。
+ * 按块算"块内 gram 命中率"，再对所有块取平均——短块（专有名词）命中就接近满分，
+ * 长块需要命中大部分 gram 才给分。
+ */
+function score(item, blocks) {
+  const hay = norm(`${item.title || ''} ${item.snippet || ''}`);
+  if (!hay || !blocks.length) return 0;
+  let sum = 0;
+  for (const b of blocks) {
+    let hit = 0;
+    for (const g of b.grams) if (hay.includes(g)) hit += 1;
+    sum += hit / b.grams.length;
+  }
+  return sum / blocks.length;
 }
 
 /**
  * @param {Array} items 引擎返回的原始结果
  * @param {string} query
- * @param {object} opt minRatio 至少命中多少比例（默认 0.5，且至少 1 个词）
- * @returns {{ kept: Array, dropped: number, degraded: boolean }}
+ * @param {object} opt minScore 低于此分丢弃（默认 0.3）
+ * @returns {{ kept: Array, dropped: number, degraded: boolean, blocks: Array, scores: number[] }}
  */
 function filterRelevant(items, query, opt = {}) {
-  const toks = tokens(query);
-  if (!toks.length) return { kept: items, dropped: 0, degraded: false, toks };
+  const blocks = blocksOf(query);
+  if (!blocks.length || !items.length) {
+    return { kept: items, dropped: 0, degraded: false, blocks, scores: [] };
+  }
 
-  const need = Math.max(1, Math.ceil(toks.length * (opt.minRatio == null ? 0.5 : opt.minRatio)));
+  const minScore = opt.minScore == null ? 0.3 : opt.minScore;
   const kept = [];
+  const scores = [];
   let dropped = 0;
+
   for (const it of items) {
-    if (hitCount(it, toks) >= need) kept.push(it);
+    const s = score(it, blocks);
+    scores.push(Number(s.toFixed(2)));
+    // 至少命中一个 gram 才可能得分，score>0 已隐含这个条件
+    if (s >= minScore) kept.push(it);
     else dropped += 1;
   }
 
-  // 全部被丢掉 = 引擎根本没搜到这个主题
-  const degraded = items.length > 0 && kept.length === 0;
-  return { kept, dropped, degraded, toks };
+  const degraded = kept.length === 0;
+  return { kept, dropped, degraded, blocks, scores };
 }
 
-module.exports = { tokens, hitCount, filterRelevant };
+module.exports = { filterRelevant, blocksOf, grams, score };

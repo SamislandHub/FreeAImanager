@@ -14,3 +14,9 @@ dev-err.txt
 # 打包产物
 release/
 out/
+
+# 本地密钥与缓存（永远不要提交）
+config.local.json
+**/config.local.json
+.cache/
+.tmpbuild/
