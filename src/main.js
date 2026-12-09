@@ -5,7 +5,6 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const DEFAULT_SERVICES = require('./services');
-const DEFAULT_PROVIDERS = require('./providers');
 const { DEFAULT_FEEDS, fetchFeed } = require('./feeds');
 const { encodeBackup, decodeBackup } = require('./backup');
 const kernel = require('./kernel');
@@ -128,10 +127,8 @@ function loadConfig() {
     saveConfig();
   }
 
-  // 供应商预设与已保存的配置合并（保留用户改过的 baseUrl / model / key）
-  const saved = new Map((config.providers || []).map((p) => [p.id, p]));
-  config.providers = DEFAULT_PROVIDERS.map((p) => ({ ...p, ...(saved.get(p.id) || {}) }));
-  // 允许用户保留非预设的自定义供应商
+  // 不内置任何供应商：providers 完全由用户在「API 密钥」里自己维护
+  if (!Array.isArray(config.providers)) config.providers = [];
   for (const p of config.providers) if (!p.key) p.key = '';
 
   if (config.activeId !== CHAT_ID && !isVirtual(config.activeId) && !config.services.some((s) => s.id === config.activeId)) config.activeId = null;

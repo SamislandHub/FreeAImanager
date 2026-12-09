@@ -171,9 +171,6 @@ export default function ApiKeysModal({ providers, onClose, onSaved }) {
                 </div>
               ))}
             </div>
-            <button className="ak-add" onClick={startNew}>
-              ＋ 添加供应商
-            </button>
           </>
         )}
       </div>
