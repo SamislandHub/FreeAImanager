@@ -30,41 +30,71 @@ export default function ApiKeysModal({ providers, onClose, onSaved }) {
     setConfirmId(null);
   };
 
-  const saveForm = async () => {
+  // 表单没有「保存」按钮，失焦即存；底部「完成」也会先 flush 一次
+  const saveForm = async (silent) => {
     const name = form.name.trim();
     const baseUrl = form.baseUrl.trim();
-    if (!name) return toast('名称必填');
-    if (!/^https?:\/\//i.test(baseUrl)) return toast('Base URL 要以 http(s):// 开头');
+    if (!name) {
+      if (!silent) toast('名称必填');
+      return false;
+    }
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      if (!silent) toast('Base URL 要以 http(s):// 开头');
+      return false;
+    }
     setSaving(true);
     try {
       if (editing === 'new') {
         const r = await api.addProvider({ name, baseUrl, model: form.model.trim(), key: form.key.trim() });
         if (!r || !r.ok) {
-          setSaving(false);
-          return toast((r && r.error) || '添加失败');
+          if (!silent) toast((r && r.error) || '添加失败');
+          return false;
         }
         commit([...list, r.provider]);
-        toast('已添加');
+        // 继续留在编辑态，方便接着填模型和 Key
+        setEditing(r.provider.id);
+        setForm((f) => ({ ...f, key: '' }));
+        toast(`已添加 ${name}`);
       } else {
+        const cur = list.find((x) => x.id === editing);
+        const dirty =
+          !cur ||
+          cur.name !== name ||
+          cur.baseUrl !== baseUrl ||
+          (cur.model || '') !== form.model.trim() ||
+          !!form.key.trim();
+        if (!dirty) return true;
         const r = await api.updateProvider({ id: editing, name, baseUrl, model: form.model.trim() });
         if (!r || !r.ok) {
-          setSaving(false);
-          return toast('保存失败');
+          if (!silent) toast('保存失败');
+          return false;
         }
-        let item = list.find((x) => x.id === editing);
-        item = { ...item, ...r.provider };
+        let item = { ...cur, ...r.provider };
         if (form.key.trim()) {
           const r2 = await api.setProviderKey(editing, form.key.trim());
           if (r2 && r2.hasKey) item = { ...item, hasKey: true };
+          setForm((f) => ({ ...f, key: '' }));
         }
         commit(list.map((x) => (x.id === editing ? item : x)));
         toast('已保存');
       }
-      setEditing(null);
-      setForm(EMPTY);
+      return true;
     } finally {
       setSaving(false);
     }
+  };
+
+  const autoSave = () => {
+    if (saving) return;
+    saveForm(true).catch(() => {});
+  };
+
+  const finish = async () => {
+    if (editing) {
+      const ok = await saveForm(true);
+      if (!ok) return toast('请先补全名称与 Base URL');
+    }
+    onClose();
   };
 
   const remove = async (p) => {
@@ -95,15 +125,15 @@ export default function ApiKeysModal({ providers, onClose, onSaved }) {
           <div className="ak-form">
             <label className="ak-field">
               <span>名称</span>
-              <input type="text" value={form.name} placeholder="例如 智谱开放平台" spellCheck={false} onChange={(e) => set('name', e.target.value)} />
+              <input type="text" value={form.name} placeholder="例如 智谱开放平台" spellCheck={false} onChange={(e) => set('name', e.target.value)} onBlur={autoSave} />
             </label>
             <label className="ak-field">
               <span>Base URL</span>
-              <input type="text" value={form.baseUrl} placeholder="https://open.bigmodel.cn/api/paas/v4" spellCheck={false} onChange={(e) => set('baseUrl', e.target.value)} />
+              <input type="text" value={form.baseUrl} placeholder="https://open.bigmodel.cn/api/paas/v4" spellCheck={false} onChange={(e) => set('baseUrl', e.target.value)} onBlur={autoSave} />
             </label>
             <label className="ak-field">
               <span>默认模型</span>
-              <input type="text" value={form.model} placeholder="glm-4.7-flash" spellCheck={false} onChange={(e) => set('model', e.target.value)} />
+              <input type="text" value={form.model} placeholder="glm-4.7-flash" spellCheck={false} onChange={(e) => set('model', e.target.value)} onBlur={autoSave} />
             </label>
             <label className="ak-field">
               <span>API Key</span>
@@ -113,22 +143,10 @@ export default function ApiKeysModal({ providers, onClose, onSaved }) {
                 placeholder={editing === 'new' ? '粘贴 API Key' : '已保存，留空不改'}
                 spellCheck={false}
                 onChange={(e) => set('key', e.target.value)}
+                onBlur={autoSave}
               />
             </label>
-            <div className="ak-form-foot">
-              <button
-                className="btn"
-                onClick={() => {
-                  setEditing(null);
-                  setForm(EMPTY);
-                }}
-              >
-                取消
-              </button>
-              <button className="btn primary" disabled={saving} onClick={saveForm}>
-                {saving ? '保存中…' : '保存'}
-              </button>
-            </div>
+            <p className="ak-tips">改动在离开输入框时自动保存</p>
           </div>
         ) : (
           <>
@@ -182,7 +200,7 @@ export default function ApiKeysModal({ providers, onClose, onSaved }) {
             ＋ 添加
           </button>
         )}
-        <button className="btn primary" onClick={onClose}>
+        <button className="btn primary" onClick={finish}>
           完成
         </button>
       </div>
